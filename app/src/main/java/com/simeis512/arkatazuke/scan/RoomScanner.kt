@@ -70,7 +70,7 @@ class RoomScanner(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val store = RoomMapStore(context)
-    private val markers = ItemMarkers(session)
+    private val markers = ItemMarkers(session) { log(it) }
     private val mapLock = Mutex()
     private var policy = KeyframePolicy()
     private var camera: CameraStream? = null
@@ -83,6 +83,8 @@ class RoomScanner(
 
     private fun log(s: String) {
         Log.i(TAG, s)
+        // あとで adb から読めるよう、スキャンのログをファイルにも残す
+        runCatching { store.logFile.appendText("${java.time.LocalTime.now().withNano(0)} $s\n") }
         _state.update { it.copy(log = (it.log + s).takeLast(MAX_LOG_LINES)) }
     }
 
@@ -277,7 +279,9 @@ class RoomScanner(
             var map = _state.value.map
             val items = map.items.map { item ->
                 val anchor = markers.anchorOf(item.id) ?: return@map item
-                val uuid = withTimeoutOrNull(PERSIST_TIMEOUT_MS) { runCatching { anchor.persist() }.getOrNull() }
+                val uuid = withTimeoutOrNull(PERSIST_TIMEOUT_MS) {
+                    runCatching { anchor.persist() }.onFailure { log("「${item.name}」のアンカーを保存できません: $it") }.getOrNull()
+                } ?: null.also { log("「${item.name}」のアンカー保存がタイムアウトまたは失敗") }
                 item.copy(anchorUuid = uuid?.toString())
             }
             val planes = Plane.subscribe(session).value

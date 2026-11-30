@@ -34,6 +34,8 @@ data class MappedItem(
     val box2d: List<Int>,
     /** 何枚の撮影画像で見つかったか */
     val seenCount: Int = 1,
+    /** 見つかった撮影画像の ID。同じ画像の中の物どうしはまとめない */
+    val seenKeyframes: List<Int> = listOf(keyframeId),
 )
 
 enum class Placement {
@@ -69,6 +71,12 @@ object RoomMapMerger {
     const val SAME_ITEM_RADIUS_M = 0.45f
 
     /**
+     * 名前が違ってもカテゴリが同じならまとめる距離（メートル）。
+     * provisional: 2026-11-30 の実機スキャンで、0.45m だと床の書類が8件1つにまとまってしまったので狭めた。
+     */
+    const val SAME_CATEGORY_RADIUS_M = 0.2f
+
+    /**
      * 新しく見つけた物をマップに足す。近くに同じ名前かカテゴリの物があれば1つにまとめる。
      * まとめるときは平面ヒットの位置を優先し、どちらも同じ種類なら見つけた回数で重みをつけて平均する。
      * 返り値は新しい一覧と、追加または更新した項目。アンカーはここでは扱わない（位置が変わったら呼び出し側で作り直す）。
@@ -78,27 +86,32 @@ object RoomMapMerger {
         if (index < 0) return (items + found) to found
         val old = items[index]
         val seen = old.seenCount + 1
+        val keyframes = old.seenKeyframes + found.keyframeId
         val priority = minOf(old.priority, found.priority)
         val merged = when {
             old.placement == Placement.PLANE_HIT && found.placement == Placement.ESTIMATED ->
-                old.copy(seenCount = seen, priority = priority)
+                old.copy(seenCount = seen, priority = priority, seenKeyframes = keyframes)
             old.placement == Placement.ESTIMATED && found.placement == Placement.PLANE_HIT ->
-                found.copy(id = old.id, seenCount = seen, priority = priority)
+                found.copy(id = old.id, seenCount = seen, priority = priority, seenKeyframes = keyframes)
             else -> {
                 val w = old.seenCount.toFloat()
                 old.copy(
                     position = (old.position * w + found.position) / (w + 1f),
                     seenCount = seen,
                     priority = priority,
+                    seenKeyframes = keyframes,
                 )
             }
         }
         return items.toMutableList().also { it[index] = merged } to merged
     }
 
+    /** 別の撮影画像で見つかった、同じ物らしいか */
     fun isSame(a: MappedItem, b: MappedItem): Boolean {
-        val near = Vector3.distance(a.position, b.position) <= SAME_ITEM_RADIUS_M
-        return near && (normalize(a.name) == normalize(b.name) || a.category == b.category)
+        if (b.keyframeId in a.seenKeyframes) return false
+        val d = Vector3.distance(a.position, b.position)
+        return (d <= SAME_ITEM_RADIUS_M && normalize(a.name) == normalize(b.name)) ||
+            (d <= SAME_CATEGORY_RADIUS_M && a.category == b.category)
     }
 
     private fun normalize(s: String) = s.replace(Regex("[\\s　・]"), "").lowercase()

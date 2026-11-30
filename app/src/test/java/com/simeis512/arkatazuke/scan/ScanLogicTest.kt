@@ -76,32 +76,55 @@ class ScanLogicTest {
         assertVec(Vector3(0f, 1.5f, -ItemPlacer.FALLBACK_DISTANCE_M), placed.position)
     }
 
-    private fun item(name: String, pos: Vector3, placement: Placement = Placement.PLANE_HIT, category: String = "衣類") =
-        MappedItem(
-            id = name + pos, name = name, category = category, suggestedAction = "", priority = 2,
-            position = pos, placement = placement, surface = "FLOOR", keyframeId = 0, box2d = listOf(0, 0, 10, 10),
-        )
+    private fun item(
+        name: String,
+        pos: Vector3,
+        placement: Placement = Placement.PLANE_HIT,
+        category: String = "衣類",
+        keyframe: Int = 0,
+    ) = MappedItem(
+        id = name + pos, name = name, category = category, suggestedAction = "", priority = 2,
+        position = pos, placement = placement, surface = "FLOOR", keyframeId = keyframe, box2d = listOf(0, 0, 10, 10),
+    )
 
     @Test
     fun merger_combinesNearbySameItem() {
         val first = item("Tシャツ", Vector3(0f, 0f, -1f))
-        val (items, merged) = RoomMapMerger.add(listOf(first), item("T シャツ", Vector3(0.2f, 0f, -1f)))
+        val (items, merged) = RoomMapMerger.add(listOf(first), item("T シャツ", Vector3(0.2f, 0f, -1f), keyframe = 1))
         assertEquals(1, items.size)
         assertEquals(first.id, merged.id)
         assertEquals(2, merged.seenCount)
         assertEquals(0.1f, merged.position.x, 1e-4f)
+        assertEquals(listOf(0, 1), merged.seenKeyframes)
+    }
+
+    @Test
+    fun merger_neverMergesItemsFromTheSameImage() {
+        // 同じ写真に写った別々の書類は、近くても1つにしない
+        val (items, _) = RoomMapMerger.add(
+            listOf(item("書類", Vector3(0f, 0f, -1f), category = "書類")),
+            item("書類", Vector3(0.1f, 0f, -1f), category = "書類"),
+        )
+        assertEquals(2, items.size)
+    }
+
+    @Test
+    fun merger_needsCloserDistanceWhenOnlyCategoryMatches() {
+        val base = listOf(item("雑誌", Vector3(0f, 0f, -1f), category = "書類"))
+        assertEquals(2, RoomMapMerger.add(base, item("封筒", Vector3(0.3f, 0f, -1f), category = "書類", keyframe = 1)).first.size)
+        assertEquals(1, RoomMapMerger.add(base, item("封筒", Vector3(0.1f, 0f, -1f), category = "書類", keyframe = 1)).first.size)
     }
 
     @Test
     fun merger_keepsFarItemsApart() {
-        val (items, _) = RoomMapMerger.add(listOf(item("Tシャツ", Vector3(0f, 0f, -1f))), item("Tシャツ", Vector3(2f, 0f, -1f)))
+        val (items, _) = RoomMapMerger.add(listOf(item("Tシャツ", Vector3(0f, 0f, -1f))), item("Tシャツ", Vector3(2f, 0f, -1f), keyframe = 1))
         assertEquals(2, items.size)
     }
 
     @Test
     fun merger_prefersPlaneHitOverEstimate() {
         val estimated = item("本", Vector3(0f, 0.5f, -1f), Placement.ESTIMATED, "本")
-        val (items, merged) = RoomMapMerger.add(listOf(estimated), item("本", Vector3(0.1f, 0.3f, -1f), category = "本"))
+        val (items, merged) = RoomMapMerger.add(listOf(estimated), item("本", Vector3(0.1f, 0.3f, -1f), category = "本", keyframe = 1))
         assertEquals(1, items.size)
         assertEquals(estimated.id, merged.id)
         assertEquals(Placement.PLANE_HIT, merged.placement)

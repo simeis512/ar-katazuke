@@ -16,6 +16,9 @@ class RoomMapStore(context: Context) {
 
     fun keyframeFile(id: Int): File = File(dir, "keyframe_$id.jpg")
 
+    /** スキャンのログ（adb で読む用） */
+    val logFile: File get() = File(dir, "scan_log.txt")
+
     fun save(map: RoomMap) {
         mapFile.writeText(toJson(map).toString(2))
     }
@@ -48,6 +51,7 @@ class RoomMapStore(context: Context) {
                             .put("keyframe_id", i.keyframeId)
                             .put("box_2d", JSONArray(i.box2d))
                             .put("seen_count", i.seenCount)
+                            .put("seen_keyframes", JSONArray(i.seenKeyframes))
                     )
                 }
             })
@@ -91,6 +95,8 @@ class RoomMapStore(context: Context) {
                     keyframeId = i.optInt("keyframe_id"),
                     box2d = i.optJSONArray("box_2d")?.let { b -> List(b.length()) { b.getInt(it) } } ?: emptyList(),
                     seenCount = i.optInt("seen_count", 1),
+                    seenKeyframes = i.optJSONArray("seen_keyframes")?.let { a -> List(a.length()) { a.getInt(it) } }
+                        ?: listOf(i.optInt("keyframe_id")),
                 )
             }
             val keyframes = o.optJSONArray("keyframes").objects().map { k ->

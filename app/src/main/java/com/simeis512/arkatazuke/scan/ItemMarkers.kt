@@ -21,7 +21,7 @@ import androidx.xr.scenecore.PanelEntity
  * ラベルはアンカーに付けるので、頭を動かしても部屋の同じ場所に留まる。
  * スキャン結果が正しい位置に出ているかを目で確かめるためのもの（ステップ3の AR ガイドの土台）。
  */
-class ItemMarkers(private val session: Session) {
+class ItemMarkers(private val session: Session, private val onError: (String) -> Unit = { Log.w(TAG, it) }) {
     private class Marker(val anchor: Anchor, val space: AnchorSpace, val panel: PanelEntity, val view: TextView)
 
     private val markers = mutableMapOf<String, Marker>()
@@ -29,9 +29,13 @@ class ItemMarkers(private val session: Session) {
     /** 物の位置にラベルを出す（すでにあれば作り直す）。作ったアンカーを返す */
     fun show(item: MappedItem, headPosition: Vector3): Anchor? {
         remove(item.id)
-        val anchor = (runCatching { Anchor.create(session, facingPose(item.position, headPosition)) }
-            .onFailure { Log.w(TAG, "Anchor.create failed", it) }
-            .getOrNull() as? AnchorCreateSuccess)?.anchor ?: return null
+        val result = runCatching { Anchor.create(session, facingPose(item.position, headPosition)) }
+        val anchor = (result.getOrNull() as? AnchorCreateSuccess)?.anchor
+        if (anchor == null) {
+            val why = result.exceptionOrNull()?.toString() ?: result.getOrNull()?.javaClass?.simpleName
+            onError("「${item.name}」のアンカーを作れません: $why（アンカー ${markers.size} 個）")
+            return null
+        }
         attach(item, anchor)
         return anchor
     }
@@ -52,7 +56,7 @@ class ItemMarkers(private val session: Session) {
             )
             markers[item.id] = Marker(anchor, space, panel, view)
         }.onFailure {
-            Log.w(TAG, "marker failed", it)
+            onError("「${item.name}」のラベルを出せません: $it")
             anchor.detach()
         }
     }
