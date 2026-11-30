@@ -18,6 +18,7 @@ import androidx.xr.arcore.TrackingState
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Ray
 import androidx.xr.runtime.math.Vector3
+import androidx.xr.scenecore.scene
 import com.simeis512.arkatazuke.device.CameraStream
 import com.simeis512.arkatazuke.gemini.GeminiClient
 import com.simeis512.arkatazuke.ui.ImageUtil
@@ -78,6 +79,7 @@ class RoomScanner(
     private var queue = Channel<Shot>(Channel.UNLIMITED)
     private var nextKeyframeId = 0
     private var captureRequested = false
+    private var watchingCapabilities = false
 
     private class Shot(val keyframe: Keyframe, val head: Pose, val jpeg: ByteArray, val camera: CameraModel)
 
@@ -93,6 +95,7 @@ class RoomScanner(
         if (loop != null) return
         if (!configure()) return
         clearPrevious()
+        enterFullSpace()
         policy = KeyframePolicy()
         nextKeyframeId = 0
         queue = Channel(Channel.UNLIMITED)
@@ -153,6 +156,7 @@ class RoomScanner(
     fun loadPrevious() {
         if (!configure()) return
         val map = store.load() ?: return log("保存されたマップがありません")
+        enterFullSpace()
         markers.clear()
         var restored = 0
         map.items.forEach { item ->
@@ -172,6 +176,25 @@ class RoomScanner(
         stopLoop()
         markers.clear()
         scope.cancel()
+    }
+
+    /**
+     * AR のラベル（アプリのパネルの外に置く 3D コンテンツ）はホーム空間では表示されないので、フル空間に切り替える。
+     * 2026-11-30 の実機スキャンで、ホーム空間のままではラベルが出なかった。
+     */
+    private fun enterFullSpace() {
+        val scene = session.scene
+        if (!watchingCapabilities) {
+            watchingCapabilities = true
+            scene.addSpatialCapabilitiesChangedListener { log("空間の機能が変わりました: ${it.joinToString()}") }
+        }
+        log("空間の機能: ${scene.spatialCapabilities.joinToString()}。フル空間に切り替えます")
+        runCatching { scene.requestFullSpaceMode() }.onFailure { log("フル空間に切り替えられません: $it") }
+    }
+
+    /** ホーム空間に戻す（ラベルは見えなくなる） */
+    fun exitFullSpace() {
+        runCatching { session.scene.requestHomeSpaceMode() }
     }
 
     private fun configure(): Boolean {

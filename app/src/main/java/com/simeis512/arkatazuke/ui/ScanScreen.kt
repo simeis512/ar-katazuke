@@ -18,18 +18,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.xr.compose.platform.LocalSession
-import com.simeis512.arkatazuke.gemini.GeminiClient
 import com.simeis512.arkatazuke.scan.Placement
 import com.simeis512.arkatazuke.scan.RoomScanner
 import com.simeis512.arkatazuke.settings.SettingsStore
+
+/** アプリ全体で1つの部屋スキャナー（XR 端末でないときは null） */
+internal val LocalRoomScanner = staticCompositionLocalOf<RoomScanner?> { null }
 
 /** 平面検出・頭の位置・カメラに要る権限 */
 internal val AR_PERMISSIONS = listOf(
@@ -44,16 +45,12 @@ internal val AR_PERMISSIONS = listOf(
 @Composable
 fun ScanScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val session = LocalSession.current
-    if (session == null) {
+    val scanner = LocalRoomScanner.current
+    if (scanner == null) {
         Text("部屋スキャンは XR 端末（XREAL AURA など）でだけ使えます", modifier)
         return
     }
     val store = remember { SettingsStore(context) }
-    val scanner = remember(session) {
-        RoomScanner(context, session) { GeminiClient(store.apiKey, store.model) }
-    }
-    DisposableEffect(scanner) { onDispose { scanner.close() } }
     val state by scanner.state.collectAsState()
 
     // 権限ダイアログのあとに実行する操作
@@ -87,6 +84,7 @@ fun ScanScreen(modifier: Modifier = Modifier) {
             if (!state.running) {
                 Button(onClick = { withPermissions { scanner.start() } }) { Text("スキャン開始") }
                 OutlinedButton(onClick = { withPermissions { scanner.loadPrevious() } }) { Text("前回のマップを表示") }
+                OutlinedButton(onClick = { scanner.exitFullSpace() }) { Text("ホーム空間に戻す") }
             } else {
                 Button(onClick = { scanner.stop() }) { Text("終了して保存") }
                 OutlinedButton(onClick = { scanner.captureNow() }) { Text("今の方向を撮る") }

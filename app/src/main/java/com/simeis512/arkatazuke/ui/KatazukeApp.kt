@@ -30,6 +30,8 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,7 @@ import com.simeis512.arkatazuke.device.ArProbe
 import com.simeis512.arkatazuke.device.CameraProbe
 import com.simeis512.arkatazuke.gemini.ClutterAnalysis
 import com.simeis512.arkatazuke.gemini.GeminiClient
+import com.simeis512.arkatazuke.scan.RoomScanner
 import com.simeis512.arkatazuke.settings.SettingsStore
 import kotlinx.coroutines.launch
 
@@ -66,6 +69,24 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun KatazukeApp() {
+    // スキャナーは画面の作り（ホーム空間の 2D / フル空間の SpatialPanel）より外で持つ。
+    // フル空間に切り替えると下の分岐が入れ替わり、中で作ると作り直されてラベルが消えるため。
+    val context = LocalContext.current
+    val session = LocalSession.current
+    val scanner = remember(session) {
+        session?.let { s ->
+            val store = SettingsStore(context)
+            RoomScanner(context, s) { GeminiClient(store.apiKey, store.model) }
+        }
+    }
+    DisposableEffect(scanner) { onDispose { scanner?.close() } }
+    CompositionLocalProvider(LocalRoomScanner provides scanner) {
+        AppLayout()
+    }
+}
+
+@Composable
+private fun AppLayout() {
     if (LocalSpatialCapabilities.current.isSpatialUiEnabled) {
         Subspace {
             SpatialPanel(
