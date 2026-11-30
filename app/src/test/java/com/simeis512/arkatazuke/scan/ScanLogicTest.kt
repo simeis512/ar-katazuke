@@ -1,0 +1,142 @@
+package com.simeis512.arkatazuke.scan
+
+import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Ray
+import androidx.xr.runtime.math.Vector3
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScanLogicTest {
+    private val camera = CameraModel.fromPhysical(1920, 1080, focalLengthMm = 2.4f, sensorWidthMm = 3.2f)
+
+    private fun assertVec(expected: Vector3, actual: Vector3, eps: Float = 1e-3f) {
+        assertEquals(expected.x, actual.x, eps)
+        assertEquals(expected.y, actual.y, eps)
+        assertEquals(expected.z, actual.z, eps)
+    }
+
+    /** y = height の水平な床だけがある部屋のヒットテスト */
+    private fun floorAt(height: Float): (Ray) -> List<SurfaceHit> = { ray ->
+        if (ray.direction.y >= 0f) emptyList() else {
+            val t = (height - ray.origin.y) / ray.direction.y
+            listOf(SurfaceHit(t, ray.origin + ray.direction * t, "FLOOR", upwardFacing = true))
+        }
+    }
+
+    @Test
+    fun cameraModel_estimatesFovFromSensor() {
+        // 2.4mm / 3.2mm * 1920 = 1440px → 水平画角 約67度
+        assertEquals(1440f, camera.fx, 1e-3f)
+        assertEquals(67.38f, camera.horizontalFovDeg, 0.05f)
+    }
+
+    @Test
+    fun imageCenter_pointsForward() {
+        assertVec(Vector3(0f, 0f, -1f), camera.directionInCamera(960f, 540f))
+    }
+
+    @Test
+    fun imageCorners_followArcoreAxes() {
+        val topLeft = camera.directionInCamera(0f, 0f)
+        assertTrue("左は -x", topLeft.x < 0f)
+        assertTrue("上は +y", topLeft.y > 0f)
+    }
+
+    @Test
+    fun rayInWorld_usesHeadRotation() {
+        // 右（-y 軸まわり）に 90 度向いた頭なら、画像の中心は +x 方向
+        val head = Pose(Vector3(1f, 1.5f, 0f), Quaternion.fromAxisAngle(Vector3.Up, -90f))
+        val ray = camera.rayInWorldNormalized(head, 500f, 500f)
+        assertVec(Vector3(1f, 1.5f, 0f), ray.origin)
+        assertVec(Vector3(1f, 0f, 0f), ray.direction)
+    }
+
+    @Test
+    fun placer_hitsFloorBelowBox() {
+        // 目の高さ 1.5m、床 y=0、45度下を見ている。画像の中心の枠は床の約1.5m先
+        val head = Pose(Vector3(0f, 1.5f, 0f), Quaternion.fromAxisAngle(Vector3.Right, -45f))
+        val placer = ItemPlacer(camera, floorAt(0f))
+        val placed = placer.place(head, listOf(450, 450, 550, 550))
+        assertEquals(Placement.PLANE_HIT, placed.placement)
+        assertEquals("FLOOR", placed.surface)
+        assertEquals(0f, placed.position.y, 1e-3f)
+        assertEquals(0f, placed.position.x, 1e-3f)
+        // 枠の下寄りの点を使うので、真ん中（1.5m）より少し手前
+        assertTrue(placed.position.z > -1.5f && placed.position.z < -1.2f)
+    }
+
+    @Test
+    fun placer_fallsBackWhenNothingIsHit() {
+        val head = Pose(Vector3(0f, 1.5f, 0f))
+        val placed = ItemPlacer(camera) { emptyList() }.place(head, listOf(400, 400, 600, 600))
+        assertEquals(Placement.ESTIMATED, placed.placement)
+        assertVec(Vector3(0f, 1.5f, -ItemPlacer.FALLBACK_DISTANCE_M), placed.position)
+    }
+
+    private fun item(name: String, pos: Vector3, placement: Placement = Placement.PLANE_HIT, category: String = "衣類") =
+        MappedItem(
+            id = name + pos, name = name, category = category, suggestedAction = "", priority = 2,
+            position = pos, placement = placement, surface = "FLOOR", keyframeId = 0, box2d = listOf(0, 0, 10, 10),
+        )
+
+    @Test
+    fun merger_combinesNearbySameItem() {
+        val first = item("Tシャツ", Vector3(0f, 0f, -1f))
+        val (items, merged) = RoomMapMerger.add(listOf(first), item("T シャツ", Vector3(0.2f, 0f, -1f)))
+        assertEquals(1, items.size)
+        assertEquals(first.id, merged.id)
+        assertEquals(2, merged.seenCount)
+        assertEquals(0.1f, merged.position.x, 1e-4f)
+    }
+
+    @Test
+    fun merger_keepsFarItemsApart() {
+        val (items, _) = RoomMapMerger.add(listOf(item("Tシャツ", Vector3(0f, 0f, -1f))), item("Tシャツ", Vector3(2f, 0f, -1f)))
+        assertEquals(2, items.size)
+    }
+
+    @Test
+    fun merger_prefersPlaneHitOverEstimate() {
+        val estimated = item("本", Vector3(0f, 0.5f, -1f), Placement.ESTIMATED, "本")
+        val (items, merged) = RoomMapMerger.add(listOf(estimated), item("本", Vector3(0.1f, 0.3f, -1f), category = "本"))
+        assertEquals(1, items.size)
+        assertEquals(estimated.id, merged.id)
+        assertEquals(Placement.PLANE_HIT, merged.placement)
+        assertVec(Vector3(0.1f, 0.3f, -1f), merged.position)
+    }
+
+    @Test
+    fun keyframePolicy_capturesWhenStillAndNewDirection() {
+        val policy = KeyframePolicy(minAngleDeg = 30f, maxStillSpeedDegPerSec = 12f, stillDurationMs = 600)
+        val forward = Vector3(0f, 0f, -1f)
+        var t = 0L
+        assertFalse(policy.update(t, forward))
+        var shot = false
+        while (t < 1000 && !shot) {
+            t += 100
+            shot = policy.update(t, forward)
+        }
+        assertTrue("止まっていれば撮る", shot)
+        assertTrue(t >= 600)
+        policy.markTaken(forward)
+        // 同じ方向ではもう撮らない
+        repeat(10) { t += 100; assertFalse(policy.update(t, forward)) }
+    }
+
+    @Test
+    fun keyframePolicy_waitsWhileHeadMoves() {
+        val policy = KeyframePolicy(minAngleDeg = 30f, maxStillSpeedDegPerSec = 12f, stillDurationMs = 600)
+        var t = 0L
+        var yaw = 0f
+        repeat(20) {
+            // 100ms ごとに 5 度 = 50 度/秒で回り続ける
+            val f = Quaternion.fromAxisAngle(Vector3.Up, yaw) * Vector3.Forward
+            assertFalse(policy.update(t, f))
+            t += 100
+            yaw += 5f
+        }
+    }
+}

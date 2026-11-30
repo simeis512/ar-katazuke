@@ -1,0 +1,122 @@
+package com.simeis512.arkatazuke.scan
+
+import android.content.Context
+import androidx.xr.runtime.math.Vector3
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 部屋マップを JSON で端末に保存する。撮影画像（JPEG）も同じフォルダに置く。
+ * 保存先: アプリ専用領域の scan/（他のアプリからは見えない）
+ */
+class RoomMapStore(context: Context) {
+    val dir: File = File(context.filesDir, "scan").apply { mkdirs() }
+    private val mapFile = File(dir, "room_map.json")
+
+    fun keyframeFile(id: Int): File = File(dir, "keyframe_$id.jpg")
+
+    fun save(map: RoomMap) {
+        mapFile.writeText(toJson(map).toString(2))
+    }
+
+    fun load(): RoomMap? = mapFile.takeIf { it.exists() }?.let { fromJson(JSONObject(it.readText())) }
+
+    /** 前回の撮影画像とマップを消す（新しいスキャンを始めるとき） */
+    fun clear() {
+        dir.listFiles()?.forEach { it.delete() }
+    }
+
+    companion object {
+        const val VERSION = 1
+
+        fun toJson(map: RoomMap): JSONObject = JSONObject()
+            .put("version", VERSION)
+            .put("items", JSONArray().apply {
+                map.items.forEach { i ->
+                    put(
+                        JSONObject()
+                            .put("id", i.id)
+                            .put("name", i.name)
+                            .put("category", i.category)
+                            .put("suggested_action", i.suggestedAction)
+                            .put("priority", i.priority)
+                            .put("position", vec(i.position))
+                            .put("placement", i.placement.name)
+                            .put("surface", i.surface)
+                            .put("anchor_uuid", i.anchorUuid ?: JSONObject.NULL)
+                            .put("keyframe_id", i.keyframeId)
+                            .put("box_2d", JSONArray(i.box2d))
+                            .put("seen_count", i.seenCount)
+                    )
+                }
+            })
+            .put("keyframes", JSONArray().apply {
+                map.keyframes.forEach { k ->
+                    put(
+                        JSONObject()
+                            .put("id", k.id)
+                            .put("file", k.fileName)
+                            .put("timestamp_ms", k.timestampMs)
+                            .put("head_position", vec(k.headPosition))
+                            .put("head_rotation", JSONArray(k.headRotation.map { it.toDouble() }))
+                            .put("item_count", k.itemCount)
+                    )
+                }
+            })
+            .put("planes", JSONArray().apply {
+                map.planes.forEach { p ->
+                    put(
+                        JSONObject()
+                            .put("label", p.label)
+                            .put("center", vec(p.center))
+                            .put("width_m", p.widthM.toDouble())
+                            .put("depth_m", p.depthM.toDouble())
+                    )
+                }
+            })
+
+        fun fromJson(o: JSONObject): RoomMap {
+            val items = o.optJSONArray("items").objects().map { i ->
+                MappedItem(
+                    id = i.getString("id"),
+                    name = i.optString("name"),
+                    category = i.optString("category"),
+                    suggestedAction = i.optString("suggested_action"),
+                    priority = i.optInt("priority", 2),
+                    position = vec(i.getJSONArray("position")),
+                    placement = runCatching { Placement.valueOf(i.optString("placement")) }.getOrDefault(Placement.ESTIMATED),
+                    surface = i.optString("surface"),
+                    anchorUuid = if (i.isNull("anchor_uuid")) null else i.optString("anchor_uuid"),
+                    keyframeId = i.optInt("keyframe_id"),
+                    box2d = i.optJSONArray("box_2d")?.let { b -> List(b.length()) { b.getInt(it) } } ?: emptyList(),
+                    seenCount = i.optInt("seen_count", 1),
+                )
+            }
+            val keyframes = o.optJSONArray("keyframes").objects().map { k ->
+                Keyframe(
+                    id = k.getInt("id"),
+                    fileName = k.optString("file"),
+                    timestampMs = k.optLong("timestamp_ms"),
+                    headPosition = vec(k.getJSONArray("head_position")),
+                    headRotation = k.getJSONArray("head_rotation").let { r -> List(r.length()) { r.getDouble(it).toFloat() } },
+                    itemCount = k.optInt("item_count"),
+                )
+            }
+            val planes = o.optJSONArray("planes").objects().map { p ->
+                PlaneSummary(
+                    label = p.optString("label"),
+                    center = vec(p.getJSONArray("center")),
+                    widthM = p.optDouble("width_m").toFloat(),
+                    depthM = p.optDouble("depth_m").toFloat(),
+                )
+            }
+            return RoomMap(items, keyframes, planes)
+        }
+
+        private fun vec(v: Vector3) = JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
+        private fun vec(a: JSONArray) = Vector3(a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat())
+        private fun JSONArray?.objects(): List<JSONObject> =
+            if (this == null) emptyList() else List(length()) { getJSONObject(it) }
+    }
+}

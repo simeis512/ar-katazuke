@@ -21,13 +21,20 @@ class GeminiClient(
     class GeminiException(message: String) : IOException(message)
 
     /** JPEG 画像を送り、片付け対象の一覧を構造化 JSON で受け取る。 */
-    suspend fun analyzeClutter(jpeg: ByteArray): ClutterAnalysis {
-        val body = JSONObject()
+    suspend fun analyzeClutter(jpeg: ByteArray): ClutterAnalysis =
+        ClutterSchema.parse(generateContent(imageRequest(CLUTTER_PROMPT, jpeg, ClutterSchema.responseSchema)))
+
+    /** JPEG 画像から片付け対象を、画像内の枠（box_2d）つきで受け取る。部屋スキャン用 */
+    suspend fun detectItems(jpeg: ByteArray): List<DetectedItem> =
+        DetectionSchema.parse(generateContent(imageRequest(DetectionSchema.prompt, jpeg, DetectionSchema.responseSchema)))
+
+    private fun imageRequest(prompt: String, jpeg: ByteArray, schema: JSONObject): JSONObject =
+        JSONObject()
             .put(
                 "contents", JSONArray().put(
                     JSONObject().put(
                         "parts", JSONArray()
-                            .put(JSONObject().put("text", CLUTTER_PROMPT))
+                            .put(JSONObject().put("text", prompt))
                             .put(
                                 JSONObject().put(
                                     "inline_data", JSONObject()
@@ -41,11 +48,8 @@ class GeminiClient(
             .put(
                 "generationConfig", JSONObject()
                     .put("responseMimeType", "application/json")
-                    .put("responseSchema", ClutterSchema.responseSchema)
+                    .put("responseSchema", schema)
             )
-        val text = generateContent(body)
-        return ClutterSchema.parse(text)
-    }
 
     private suspend fun generateContent(body: JSONObject): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw GeminiException("APIキーが未設定です")
