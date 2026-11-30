@@ -6,6 +6,9 @@
     <!-- 実機のカメラ確認用（ステップ1ではカメラ一覧の取得のみ） -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- ARCore for Jetpack XR: 平面検出と頭の位置 -->
+    <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
 
     <!-- XR 空間 API を使うが、非XR端末へのインストールも妨げない -->
     <uses-feature android:name="android.software.xr.api.spatial" android:required="false" />
