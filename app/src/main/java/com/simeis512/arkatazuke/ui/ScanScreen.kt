@@ -6,13 +6,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -22,7 +25,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.simeis512.arkatazuke.scan.Placement
@@ -81,15 +86,39 @@ fun ScanScreen(modifier: Modifier = Modifier) {
             Text("先に「接続テスト」タブで Gemini APIキーを保存してください", color = MaterialTheme.colorScheme.error)
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!state.running) {
-                Button(onClick = { withPermissions { scanner.start() } }) { Text("スキャン開始") }
-                OutlinedButton(onClick = { withPermissions { scanner.loadPrevious() } }) { Text("前回のマップを表示") }
-                OutlinedButton(onClick = { scanner.exitFullSpace() }) { Text("ホーム空間に戻す") }
-            } else {
-                Button(onClick = { scanner.stop() }) { Text("終了して保存") }
-                OutlinedButton(onClick = { scanner.captureNow() }) { Text("今の方向を撮る") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            when (state.phase) {
+                RoomScanner.Phase.IDLE -> {
+                    Button(onClick = { withPermissions { scanner.start() } }) { Text("スキャン開始") }
+                    OutlinedButton(onClick = { withPermissions { scanner.loadPrevious() } }) { Text("前回のマップを表示") }
+                    OutlinedButton(onClick = { scanner.exitFullSpace() }) { Text("ホーム空間に戻す") }
+                }
+                RoomScanner.Phase.MAPPING -> {
+                    Button(onClick = { scanner.startCapturing() }) { Text("撮影を始める") }
+                    OutlinedButton(onClick = { scanner.stop() }) { Text("終了して保存") }
+                }
+                RoomScanner.Phase.CAPTURING -> {
+                    Button(onClick = { scanner.stop() }) { Text("終了して保存") }
+                    OutlinedButton(onClick = { scanner.captureNow() }) { Text("今の方向を撮る") }
+                }
             }
+            Checkbox(checked = state.showPlanes, onCheckedChange = { scanner.setShowPlanes(it) })
+            Text("平面を表示")
+        }
+        if (state.phase == RoomScanner.Phase.MAPPING) {
+            Text(
+                if (state.floorFound) "床が見つかりました。床・机・壁に色の板が出ていない所を見回してから「撮影を始める」を押してください"
+                else "まだ床が見つかっていません。足元や床の広い所を見てください",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        state.depthPreview?.let {
+            Text("深度（左目、近い=赤 / 遠い=青）", style = MaterialTheme.typography.titleSmall)
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = "深度マップ",
+                modifier = Modifier.size(240.dp),
+            )
         }
 
         Text(

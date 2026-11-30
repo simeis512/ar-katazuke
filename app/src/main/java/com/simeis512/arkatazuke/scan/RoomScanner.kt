@@ -1,6 +1,7 @@
 package com.simeis512.arkatazuke.scan
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.xr.arcore.Anchor
@@ -59,8 +60,21 @@ class RoomScanner(
     private val session: Session,
     private val gemini: () -> GeminiClient,
 ) {
+    enum class Phase {
+        IDLE,
+
+        /** 部屋を見回して平面と深度を集める（まだ撮らない） */
+        MAPPING,
+
+        /** 撮影して Gemini に解析させる */
+        CAPTURING,
+    }
+
     data class State(
-        val running: Boolean = false,
+        val phase: Phase = Phase.IDLE,
+        val floorFound: Boolean = false,
+        val depthPreview: Bitmap? = null,
+        val showPlanes: Boolean = true,
         val keyframes: Int = 0,
         val analyzing: Int = 0,
         val trackingOk: Boolean = false,
@@ -68,7 +82,9 @@ class RoomScanner(
         val map: RoomMap = RoomMap(),
         val log: List<String> = emptyList(),
         val saved: Boolean = false,
-    )
+    ) {
+        val running: Boolean get() = phase != Phase.IDLE
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -76,6 +92,7 @@ class RoomScanner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val store = RoomMapStore(context)
     private val markers = ItemMarkers(session) { log(it) }
+    private val planeOverlays = PlaneOverlays(session)
     private val mapLock = Mutex()
     private var policy = KeyframePolicy()
     private var camera: CameraStream? = null
@@ -95,7 +112,11 @@ class RoomScanner(
         _state.update { it.copy(log = (it.log + s).takeLast(MAX_LOG_LINES)) }
     }
 
-    /** 新しいスキャンを始める（前回の結果は消す） */
+    /**
+     * 新しいスキャンを始める（前回の結果は消す）。まずは見回して平面と深度を集める段階（MAPPING）から。
+     * 2026-11-30 の実機スキャンで、開始直後に撮った1枚は深度も平面もまだ揃っておらず奥行きがずれたため、
+     * 撮影は startCapturing() で別に始める。
+     */
     fun start() {
         if (loop != null) return
         if (!configure()) return
@@ -104,21 +125,29 @@ class RoomScanner(
         policy = KeyframePolicy()
         nextKeyframeId = 0
         queue = Channel(Channel.UNLIMITED)
-        _state.value = State(running = true)
+        _state.value = State(phase = Phase.MAPPING, showPlanes = _state.value.showPlanes)
+        log("部屋をゆっくり見回してください。床や机が見つかると色の付いた板が出ます")
         val device = ArDevice.getInstance(session)
         val planes = Plane.subscribe(session)
         loop = scope.launch {
-            val cam = runCatching { CameraStream.open(context) }
-                .onFailure { log("カメラを開けません: ${it.message}") }
-                .getOrNull() ?: return@launch stopLoop()
-            camera = cam
-            log("カメラ ${cam.cameraId}（水平画角 ${"%.0f".format(cam.model.horizontalFovDeg)}°）でスキャン開始。ゆっくり部屋を見回してください")
             launch { analyzeLoop() }
+            var lastOverlay = 0L
+            var lastPreview = 0L
             while (isActive) {
+                val now = System.currentTimeMillis()
                 val d = device.state.value
                 val tracking = d.trackingState == TrackingState.TRACKING
-                _state.update { it.copy(trackingOk = tracking, planes = planes.value.size) }
-                if (tracking) {
+                _state.update { it.copy(trackingOk = tracking, planes = planes.value.size, floorFound = floorHeight() != null) }
+                if (now - lastOverlay >= OVERLAY_INTERVAL_MS) {
+                    lastOverlay = now
+                    runCatching { planeOverlays.update() }.onFailure { log("平面の表示に失敗: $it") }
+                }
+                if (now - lastPreview >= PREVIEW_INTERVAL_MS) {
+                    lastPreview = now
+                    depthPreview()?.let { bmp -> _state.update { it.copy(depthPreview = bmp) } }
+                }
+                val cam = camera
+                if (tracking && cam != null && _state.value.phase == Phase.CAPTURING) {
                     val forward = d.devicePose.rotation * Vector3.Forward
                     val auto = policy.update(System.currentTimeMillis(), forward)
                     if ((auto || captureRequested) && policy.count < policy.maxKeyframes) {
@@ -130,6 +159,35 @@ class RoomScanner(
                 delay(POLL_MS)
             }
         }
+    }
+
+    /** 見回しを終えて撮影を始める */
+    fun startCapturing() {
+        if (_state.value.phase != Phase.MAPPING) return
+        scope.launch {
+            val cam = runCatching { CameraStream.open(context) }
+                .onFailure { log("カメラを開けません: ${it.message}") }
+                .getOrNull() ?: return@launch
+            camera = cam
+            _state.update { it.copy(phase = Phase.CAPTURING) }
+            log("撮影を開始（カメラ ${cam.cameraId}、水平画角 ${"%.0f".format(cam.model.horizontalFovDeg)}°）。散らかったところへ顔を向けて止めてください")
+        }
+    }
+
+    /** 平面の板の表示を切り替える */
+    fun setShowPlanes(show: Boolean) {
+        planeOverlays.visible = show
+        _state.update { it.copy(showPlanes = show) }
+    }
+
+    /** 今の深度マップの画像（深度が使えなければ null） */
+    private fun depthPreview(): Bitmap? {
+        if (!depthEnabled) return null
+        return runCatching {
+            val st = Depth.left(session).state.value
+            val buf = st.smoothDepthMap ?: st.rawDepthMap ?: return null
+            DepthImage.toBitmap(st.width, st.height, buf.duplicate().apply { rewind() })
+        }.getOrNull()
     }
 
     /** 今向いている方向を撮る（自動撮影を待たずに） */
@@ -154,7 +212,7 @@ class RoomScanner(
         camera?.close()
         camera = null
         loop = null
-        _state.update { it.copy(running = false) }
+        _state.update { it.copy(phase = Phase.IDLE) }
     }
 
     /** 前回保存したマップを読み込み、保存済みアンカーにラベルを付け直す */
@@ -163,15 +221,7 @@ class RoomScanner(
         val map = store.load() ?: return log("保存されたマップがありません")
         enterFullSpace()
         markers.clear()
-        var restored = 0
-        map.items.forEach { item ->
-            val uuid = item.anchorUuid?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return@forEach
-            val anchor = (runCatching { Anchor.load(session, uuid) }.getOrNull() as? AnchorCreateSuccess)?.anchor
-            if (anchor != null) {
-                markers.attach(item, anchor)
-                restored++
-            }
-        }
+        val restored = map.items.count { markers.restore(it) }
         _state.value = State(map = map, keyframes = map.keyframes.size, saved = true)
         log("前回のマップ: ${map.items.size} 件のうち $restored 件をアンカーから復元しました")
     }
@@ -180,6 +230,7 @@ class RoomScanner(
         loop?.cancel()
         stopLoop()
         markers.clear()
+        planeOverlays.clear()
         scope.cancel()
     }
 
@@ -242,7 +293,8 @@ class RoomScanner(
     /** 前回のラベル・アンカー・保存ファイルを消す */
     private fun clearPrevious() {
         markers.clear()
-        store.load()?.items?.mapNotNull { it.anchorUuid }?.forEach { uuid ->
+        planeOverlays.clear()
+        store.load()?.items?.mapNotNull { it.anchorUuid }?.distinct()?.forEach { uuid ->
             runCatching { Anchor.unpersist(session, UUID.fromString(uuid)) }
         }
         store.clear()
@@ -343,12 +395,10 @@ class RoomScanner(
     private suspend fun save() {
         mapLock.withLock {
             var map = _state.value.map
+            val persisted = markers.persistAll(PERSIST_TIMEOUT_MS)
             val items = map.items.map { item ->
-                val anchor = markers.anchorOf(item.id) ?: return@map item
-                val uuid = withTimeoutOrNull(PERSIST_TIMEOUT_MS) {
-                    runCatching { anchor.persist() }.onFailure { log("「${item.name}」のアンカーを保存できません: $it") }.getOrNull()
-                } ?: null.also { log("「${item.name}」のアンカー保存がタイムアウトまたは失敗") }
-                item.copy(anchorUuid = uuid?.toString())
+                val (uuid, local) = persisted[item.id] ?: return@map item.copy(anchorUuid = null, anchorLocalPose = null)
+                item.copy(anchorUuid = uuid, anchorLocalPose = local)
             }
             val planes = Plane.subscribe(session).value
                 .filter { it.state.value.subsumedBy == null && it.state.value.trackingState == TrackingState.TRACKING }
@@ -359,7 +409,7 @@ class RoomScanner(
             map = map.copy(items = items, planes = planes)
             withContext(Dispatchers.IO) { store.save(map) }
             _state.update { it.copy(map = map, saved = true) }
-            log("保存しました: 物 ${items.size} 件（アンカー保存 ${items.count { it.anchorUuid != null }} 件）、平面 ${planes.size} 枚")
+            log("保存しました: 物 ${items.size} 件（アンカー付き ${items.count { it.anchorUuid != null }} 件、アンカー ${markers.anchorCount} 個）、平面 ${planes.size} 枚")
         }
     }
 
@@ -368,5 +418,7 @@ class RoomScanner(
         private const val POLL_MS = 100L
         private const val MAX_LOG_LINES = 30
         private const val PERSIST_TIMEOUT_MS = 5_000L
+        private const val OVERLAY_INTERVAL_MS = 1_000L
+        private const val PREVIEW_INTERVAL_MS = 300L
     }
 }

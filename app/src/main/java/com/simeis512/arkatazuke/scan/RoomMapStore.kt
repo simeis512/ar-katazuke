@@ -1,6 +1,8 @@
 package com.simeis512.arkatazuke.scan
 
 import android.content.Context
+import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import org.json.JSONArray
 import org.json.JSONObject
@@ -71,6 +73,7 @@ class RoomMapStore(context: Context) {
                             .put("placement", i.placement.name)
                             .put("surface", i.surface)
                             .put("anchor_uuid", i.anchorUuid ?: JSONObject.NULL)
+                            .put("anchor_local_pose", i.anchorLocalPose?.let { pose(it) } ?: JSONObject.NULL)
                             .put("keyframe_id", i.keyframeId)
                             .put("box_2d", JSONArray(i.box2d))
                             .put("seen_count", i.seenCount)
@@ -115,6 +118,7 @@ class RoomMapStore(context: Context) {
                     placement = runCatching { Placement.valueOf(i.optString("placement")) }.getOrDefault(Placement.ESTIMATED),
                     surface = i.optString("surface"),
                     anchorUuid = if (i.isNull("anchor_uuid")) null else i.optString("anchor_uuid"),
+                    anchorLocalPose = i.optJSONArray("anchor_local_pose")?.let { pose(it) },
                     keyframeId = i.optInt("keyframe_id"),
                     box2d = i.optJSONArray("box_2d")?.let { b -> List(b.length()) { b.getInt(it) } } ?: emptyList(),
                     seenCount = i.optInt("seen_count", 1),
@@ -141,6 +145,17 @@ class RoomMapStore(context: Context) {
                 )
             }
             return RoomMap(items, keyframes, planes)
+        }
+
+        /** [x, y, z, qx, qy, qz, qw] */
+        private fun pose(p: Pose) = JSONArray(
+            listOf(p.translation.x, p.translation.y, p.translation.z, p.rotation.x, p.rotation.y, p.rotation.z, p.rotation.w)
+                .map { it.toDouble() }
+        )
+        private fun pose(a: JSONArray): Pose? {
+            if (a.length() != 7) return null
+            val f = List(7) { a.getDouble(it).toFloat() }
+            return Pose(Vector3(f[0], f[1], f[2]), Quaternion(f[3], f[4], f[5], f[6]))
         }
 
         internal fun vec(v: Vector3) = JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())

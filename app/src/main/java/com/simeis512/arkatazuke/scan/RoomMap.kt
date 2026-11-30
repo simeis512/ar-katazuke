@@ -1,5 +1,6 @@
 package com.simeis512.arkatazuke.scan
 
+import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Vector3
 
 /**
@@ -28,6 +29,8 @@ data class MappedItem(
     val surface: String,
     /** 永続化したアンカーの UUID（あれば）。アプリを開き直しても同じ場所を指せる */
     val anchorUuid: String? = null,
+    /** アンカーから見たラベルの姿勢（近くの物どうしでアンカーを共有するため） */
+    val anchorLocalPose: Pose? = null,
     /** 見つけた撮影画像 */
     val keyframeId: Int,
     /** 撮影画像内の枠 [ymin, xmin, ymax, xmax]（0〜1000） */

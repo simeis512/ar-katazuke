@@ -15,64 +15,110 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.PanelEntity
+import java.util.UUID
 
 /**
  * 見つけた物の場所に、名前を書いた小さなラベルを AR で浮かべる。
- * ラベルはアンカーに付けるので、頭を動かしても部屋の同じ場所に留まる。
- * スキャン結果が正しい位置に出ているかを目で確かめるためのもの（ステップ3の AR ガイドの土台）。
+ *
+ * AURA ではアプリが同時に持てるアンカーが 16 個ほどしかない（2026-11-30 の実機ログで
+ * AnchorCreateResourcesExhausted）。そこで物ごとではなく、近くの物どうしで1つのアンカーを共有し、
+ * ラベルはアンカーからの相対位置に置く。
  */
 class ItemMarkers(private val session: Session, private val onError: (String) -> Unit = { Log.w(TAG, it) }) {
-    private class Marker(val anchor: Anchor, val space: AnchorSpace, val panel: PanelEntity, val view: TextView)
+    /** 共有するアンカー1つ。永続化したら uuid が入る */
+    private class SharedAnchor(val anchor: Anchor, val space: AnchorSpace, var uuid: UUID? = null)
 
+    private class Marker(val anchor: SharedAnchor, val panel: PanelEntity)
+
+    private val anchors = mutableListOf<SharedAnchor>()
     private val markers = mutableMapOf<String, Marker>()
 
-    /** 物の位置にラベルを出す（すでにあれば作り直す）。作ったアンカーを返す */
-    fun show(item: MappedItem, headPosition: Vector3): Anchor? {
+    val anchorCount: Int get() = anchors.size
+
+    /** 物の位置にラベルを出す（すでにあれば出し直す）。近くのアンカーを使い、なければ作る */
+    fun show(item: MappedItem, headPosition: Vector3) {
         remove(item.id)
-        val result = runCatching { Anchor.create(session, facingPose(item.position, headPosition)) }
-        val anchor = (result.getOrNull() as? AnchorCreateSuccess)?.anchor
-        if (anchor == null) {
-            val why = result.exceptionOrNull()?.toString() ?: result.getOrNull()?.javaClass?.simpleName
-            onError("「${item.name}」のアンカーを作れません: $why（アンカー ${markers.size} 個）")
-            return null
-        }
-        attach(item, anchor)
-        return anchor
+        val shared = nearestAnchor(item.position) ?: createAnchor(item.position) ?: return
+        val world = facingPose(item.position, headPosition)
+        val local = shared.anchor.state.value.pose.inverse compose world
+        attachPanel(item, shared, local)
     }
 
-    /** 保存してあったアンカーにラベルを付け直す（前回のマップを開いたとき） */
-    fun attach(item: MappedItem, anchor: Anchor) {
-        remove(item.id)
-        runCatching {
-            val space = AnchorSpace.create(session, anchor)
-            val view = labelView(item)
-            val panel = PanelEntity.create(
-                session = session,
-                view = view,
-                dimensions = FloatSize2d(LABEL_WIDTH_M, LABEL_HEIGHT_M),
-                name = "marker-${item.id}",
-                pose = Pose(Vector3(0f, LABEL_LIFT_M, 0f)),
-                parent = space,
-            )
-            markers[item.id] = Marker(anchor, space, panel, view)
-        }.onFailure {
-            onError("「${item.name}」のラベルを出せません: $it")
-            anchor.detach()
+    /** 保存してあったアンカーを読み直し、その相対位置にラベルを出す（前回のマップを開いたとき） */
+    fun restore(item: MappedItem): Boolean {
+        val uuid = item.anchorUuid?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return false
+        val local = item.anchorLocalPose ?: return false
+        val shared = anchors.firstOrNull { it.uuid == uuid } ?: run {
+            val anchor = (runCatching { Anchor.load(session, uuid) }.getOrNull() as? AnchorCreateSuccess)?.anchor
+                ?: return false
+            SharedAnchor(anchor, AnchorSpace.create(session, anchor), uuid).also { anchors += it }
         }
+        remove(item.id)
+        attachPanel(item, shared, local)
+        return true
     }
 
-    fun anchorOf(id: String): Anchor? = markers[id]?.anchor
+    /**
+     * 使っているアンカーを永続化し、物ごとに「どのアンカーの、どこにあるか」を返す。
+     * 返り値: 物の id → (UUID, アンカーから見たラベルの姿勢)
+     */
+    suspend fun persistAll(timeoutMs: Long): Map<String, Pair<String, Pose>> {
+        for (a in anchors) {
+            if (a.uuid != null) continue
+            a.uuid = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                runCatching { a.anchor.persist() }.onFailure { onError("アンカーを保存できません: $it") }.getOrNull()
+            }
+            if (a.uuid == null) onError("アンカーの保存に失敗しました")
+        }
+        return markers.mapNotNull { (id, m) ->
+            val uuid = m.anchor.uuid ?: return@mapNotNull null
+            id to (uuid.toString() to m.panel.getPose().let { Pose(it.translation - LABEL_LIFT, it.rotation) })
+        }.toMap()
+    }
 
     fun remove(id: String) {
-        markers.remove(id)?.let {
-            it.panel.dispose()
-            it.space.dispose()
-            it.anchor.detach()
-        }
+        markers.remove(id)?.panel?.dispose()
     }
 
     fun clear() {
-        markers.keys.toList().forEach(::remove)
+        markers.values.forEach { it.panel.dispose() }
+        markers.clear()
+        anchors.forEach {
+            it.space.dispose()
+            it.anchor.detach()
+        }
+        anchors.clear()
+    }
+
+    private fun nearestAnchor(position: Vector3): SharedAnchor? =
+        anchors.map { it to Vector3.distance(it.anchor.state.value.pose.translation, position) }
+            .filter { it.second <= SHARE_RADIUS_M }
+            .minByOrNull { it.second }?.first
+
+    private fun createAnchor(position: Vector3): SharedAnchor? {
+        val result = runCatching { Anchor.create(session, Pose(position)) }
+        val anchor = (result.getOrNull() as? AnchorCreateSuccess)?.anchor
+        if (anchor == null) {
+            val why = result.exceptionOrNull()?.toString() ?: result.getOrNull()?.javaClass?.simpleName
+            onError("アンカーを作れません: $why（アンカー ${anchors.size} 個）")
+            // 作れないときは一番近いアンカーで代用する（少し遠くてもラベルは正しい位置に出る）
+            return anchors.minByOrNull { Vector3.distance(it.anchor.state.value.pose.translation, position) }
+        }
+        return SharedAnchor(anchor, AnchorSpace.create(session, anchor)).also { anchors += it }
+    }
+
+    private fun attachPanel(item: MappedItem, shared: SharedAnchor, local: Pose) {
+        runCatching {
+            val panel = PanelEntity.create(
+                session = session,
+                view = labelView(item),
+                dimensions = FloatSize2d(LABEL_WIDTH_M, LABEL_HEIGHT_M),
+                name = "marker-${item.id}",
+                pose = Pose(local.translation + LABEL_LIFT, local.rotation),
+                parent = shared.space,
+            )
+            markers[item.id] = Marker(shared, panel)
+        }.onFailure { onError("「${item.name}」のラベルを出せません: $it") }
     }
 
     private fun labelView(item: MappedItem): TextView {
@@ -100,8 +146,14 @@ class ItemMarkers(private val session: Session, private val onError: (String) ->
         private const val LABEL_WIDTH_M = 0.24f
         private const val LABEL_HEIGHT_M = 0.06f
 
-        /** ラベルを物の少し上に浮かせる（メートル） */
-        private const val LABEL_LIFT_M = 0.08f
+        /** ラベルを物の少し上に浮かせる */
+        private val LABEL_LIFT = Vector3(0f, 0.08f, 0f)
+
+        /**
+         * provisional: この距離以内の物は同じアンカーを使う（メートル）。
+         * アンカーの上限（約16個）に収まり、アンカーから離れすぎて位置がずれないくらい。
+         */
+        const val SHARE_RADIUS_M = 1.2f
 
         /** position に置き、水平方向に頭の方を向く姿勢（パネルの表 +Z を頭へ向ける） */
         fun facingPose(position: Vector3, headPosition: Vector3): Pose {
