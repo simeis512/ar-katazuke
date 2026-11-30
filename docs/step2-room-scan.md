@@ -60,6 +60,7 @@
       "placement": "PLANE_HIT",
       "surface": "FLOOR",
       "anchor_uuid": "…",
+      "anchor_local_pose": [0.1, 0.08, -0.2, 0, 0, 0, 1],
       "keyframe_id": 3,
       "box_2d": [620, 410, 880, 640],
       "seen_count": 2
@@ -77,6 +78,16 @@
 - `placement`: `PLANE_HIT`（平面に当てて決めた）か `ESTIMATED`（決め打ちの距離）
 - `box_2d`: 撮影画像内の枠 `[ymin, xmin, ymax, xmax]`（0〜1000）
 - `planes`: 保存した時点の平面。ステップ3で Gemini にプランを作らせるときに部屋の広さの手がかりにする
+
+## 実機スキャンで分かったこと（2026-11-30）
+
+- ホーム空間では 3D コンテンツを出せない（空間の機能が SPATIAL_AUDIO だけ）。スキャン中とマップ表示中はフル空間に切り替える
+- 床に平らな物は平面ヒットで合う。服の山や袋は光線が物を通り抜けて奥の床に当たるので、深度マップを使う
+- 深度は左右の目ごとに 320x320（smooth）。0行目が上。視野角は RenderViewpoint と同じ（左右 ±29.6°、上下 ±18.3°）
+- 開始直後は平面も深度もまだ揃っていない。そこで「見回す（MAPPING）→ 撮影（CAPTURING）」の2段階にした。見回している間は平面を色付きの板で、深度をパネルの画像で見せる
+- アンカーは同時に約16個まで（AnchorCreateResourcesExhausted）。近くの物（1.2m 以内）で1つのアンカーを共有し、アンカーからの相対姿勢（`anchor_local_pose`）を保存する
+- 鏡に映った物を拾うことがあったので、プロンプトで除くよう指示した
+- 開発メモ: グラス側の画面は `adb exec-out screencap -p -d <XREAL の display id>` で撮れる
 
 ## 未確認・次にやること
 
