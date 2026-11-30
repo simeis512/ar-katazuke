@@ -47,6 +47,9 @@ enum class Placement {
 
     /** 深度マップで物の表面に当てて決めた */
     DEPTH_HIT,
+
+    /** 人が奥行きを手で直した */
+    MANUAL,
     /** 平面が見つからず、決め打ちの距離に置いた */
     ESTIMATED,
 }
@@ -68,6 +71,28 @@ data class PlaneSummary(
     val widthM: Float,
     val depthM: Float,
 )
+
+/**
+ * 奥行きを手で直す。Gemini の枠から決めた「見えている方向」は正確なことが多く、ずれるのは奥行きなので、
+ * 撮影したときの頭の位置から物へ向かう線の上でだけ前後に動かす。
+ * 2026-11-30 の実機スキャンで、暗い所や物が重なった所は深度が手前に出やすかったため。
+ */
+object DepthAdjust {
+    /** provisional: ボタン1回で動かす距離（メートル） */
+    const val STEP_M = 0.1f
+
+    /** 頭にこれより近くはしない（メートル） */
+    const val MIN_DISTANCE_M = 0.2f
+
+    /** position を viewer から見た奥へ deltaM だけ動かす（負なら手前へ） */
+    fun move(position: Vector3, viewer: Vector3, deltaM: Float): Vector3 {
+        val offset = position - viewer
+        val distance = offset.length
+        if (distance < 1e-4f) return position
+        val newDistance = maxOf(MIN_DISTANCE_M, distance + deltaM)
+        return viewer + offset / distance * newDistance
+    }
+}
 
 object RoomMapMerger {
     /**
@@ -95,7 +120,9 @@ object RoomMapMerger {
         val keyframes = old.seenKeyframes + found.keyframeId
         val priority = minOf(old.priority, found.priority)
         val merged = when {
-            old.placement != Placement.ESTIMATED && found.placement == Placement.ESTIMATED ->
+            // 手で直した位置は、あとから見つかった方で上書きしない
+            old.placement == Placement.MANUAL ||
+                (old.placement != Placement.ESTIMATED && found.placement == Placement.ESTIMATED) ->
                 old.copy(seenCount = seen, priority = priority, seenKeyframes = keyframes)
             old.placement == Placement.ESTIMATED && found.placement != Placement.ESTIMATED ->
                 found.copy(id = old.id, seenCount = seen, priority = priority, seenKeyframes = keyframes)

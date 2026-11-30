@@ -75,7 +75,7 @@
 }
 ```
 
-- `placement`: `PLANE_HIT`（平面に当てて決めた）か `ESTIMATED`（決め打ちの距離）
+- `placement`: `DEPTH_HIT`（深度）、`PLANE_HIT`（平面）、`ESTIMATED`（床の高さか決め打ちの距離）、`MANUAL`（手で奥行きを直した）
 - `box_2d`: 撮影画像内の枠 `[ymin, xmin, ymax, xmax]`（0〜1000）
 - `planes`: 保存した時点の平面。ステップ3で Gemini にプランを作らせるときに部屋の広さの手がかりにする
 
@@ -90,6 +90,9 @@
 - アンカーは同時に約16個まで（AnchorCreateResourcesExhausted）。近くの物（1.2m 以内）で1つのアンカーを共有し、アンカーからの相対姿勢（`anchor_local_pose`）を保存する
 - 鏡に映った物を拾うことがあったので、プロンプトで除くよう指示した
 - 開発メモ: グラス側の画面は `adb exec-out screencap -p -d <XREAL の display id>` で撮れる
+
+- 深度の信頼度は AURA でも取れる（0〜255）。見ている方向の中央部が十分確かなときだけ、目の前に3秒のカウントダウンを出して撮る
+- 形のはっきりした物はおおむね正しい位置に出る。暗い所や物が重なった所は手前に出やすい。Gemini の枠から決める方向は正確なので、一覧から奥行きだけ 10cm ずつ前後に動かせるようにした（`DepthAdjust`、placement は `MANUAL`）
 
 ## 未確認・次にやること
 

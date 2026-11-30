@@ -451,6 +451,27 @@ class RoomScanner(
             )
         }
 
+    /**
+     * 物の奥行きを手で直す（撮影したときの頭の位置から見て、奥へ +、手前へ -）。
+     * ラベルを出し直し、すぐ保存する。
+     */
+    fun nudgeDepth(id: String, deltaM: Float) {
+        scope.launch {
+            mapLock.withLock {
+                val map = _state.value.map
+                val item = map.items.firstOrNull { it.id == id } ?: return@withLock
+                val viewer = map.keyframes.firstOrNull { it.id == item.keyframeId }?.headPosition ?: return@withLock
+                val moved = item.copy(
+                    position = DepthAdjust.move(item.position, viewer, deltaM),
+                    placement = Placement.MANUAL,
+                )
+                markers.show(moved, viewer)
+                _state.update { s -> s.copy(map = map.copy(items = map.items.map { if (it.id == id) moved else it })) }
+            }
+            if (_state.value.phase == Phase.IDLE) save()
+        }
+    }
+
     private suspend fun save() {
         mapLock.withLock {
             var map = _state.value.map

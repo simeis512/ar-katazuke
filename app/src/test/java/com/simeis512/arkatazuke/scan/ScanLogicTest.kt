@@ -233,6 +233,19 @@ class ScanLogicTest {
     }
 
     @Test
+    fun depthAdjust_movesOnlyAlongTheViewLine() {
+        val viewer = Vector3(0f, 1.5f, 0f)
+        val item = Vector3(0f, 0f, -1.5f)
+        val farther = DepthAdjust.move(item, viewer, 0.1f)
+        assertEquals(Vector3.distance(viewer, item) + 0.1f, Vector3.distance(viewer, farther), 1e-4f)
+        // 向きは変わらない
+        assertEquals(0f, Vector3.angleBetween(item - viewer, farther - viewer), 0.01f)
+        // 頭より手前（後ろ）には行かない
+        val tooNear = DepthAdjust.move(item, viewer, -10f)
+        assertEquals(DepthAdjust.MIN_DISTANCE_M, Vector3.distance(viewer, tooNear), 1e-4f)
+    }
+
+    @Test
     fun keyframePolicy_reportsStillness() {
         val policy = KeyframePolicy(maxStillSpeedDegPerSec = 12f)
         policy.update(0, Vector3.Forward)

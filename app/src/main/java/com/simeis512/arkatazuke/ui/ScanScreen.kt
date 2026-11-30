@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.simeis512.arkatazuke.scan.DepthAdjust
 import com.simeis512.arkatazuke.scan.Placement
 import com.simeis512.arkatazuke.scan.RoomScanner
 import com.simeis512.arkatazuke.settings.SettingsStore
@@ -143,6 +144,7 @@ fun ScanScreen(modifier: Modifier = Modifier) {
                             when (item.placement) {
                                 Placement.PLANE_HIT -> "面: ${item.surface}"
                                 Placement.DEPTH_HIT -> "深度"
+                                Placement.MANUAL -> "手で調整"
                                 Placement.ESTIMATED -> "推定"
                             },
                             item.seenCount,
@@ -150,6 +152,12 @@ fun ScanScreen(modifier: Modifier = Modifier) {
                         ),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    // 方向は合っていて奥行きだけずれることが多いので、奥行きだけ前後に動かせるようにする
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("奥行き", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { scanner.nudgeDepth(item.id, -DepthAdjust.STEP_M) }) { Text("手前へ 10cm") }
+                        OutlinedButton(onClick = { scanner.nudgeDepth(item.id, DepthAdjust.STEP_M) }) { Text("奥へ 10cm") }
+                    }
                 }
             }
         }
