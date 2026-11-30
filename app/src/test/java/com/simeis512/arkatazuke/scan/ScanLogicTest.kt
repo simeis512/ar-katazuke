@@ -191,9 +191,10 @@ class ScanLogicTest {
     }
 
     @Test
-    fun placer_keepsPlaneWhenDepthAgrees() {
+    fun placer_usesPlaneWhenOutsideDepth() {
+        // 深度の範囲外（カメラの画角は深度より広い）なら平面を使う
         val head = Pose(Vector3(0f, 1.5f, 0f), Quaternion.fromAxisAngle(Vector3.Right, -45f))
-        val placer = ItemPlacer(camera, floorAt(0f), depthHit = { ray -> floorAt(0f)(ray).first().distance + 0.02f })
+        val placer = ItemPlacer(camera, floorAt(0f), depthHit = { null })
         assertEquals(Placement.PLANE_HIT, placer.place(head, listOf(450, 450, 550, 550)).placement)
     }
 

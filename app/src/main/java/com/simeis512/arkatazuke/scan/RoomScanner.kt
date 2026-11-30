@@ -74,7 +74,6 @@ class RoomScanner(
         val phase: Phase = Phase.IDLE,
         val floorFound: Boolean = false,
         val depthPreview: Bitmap? = null,
-        val showPlanes: Boolean = true,
         val keyframes: Int = 0,
         val analyzing: Int = 0,
         val trackingOk: Boolean = false,
@@ -92,10 +91,8 @@ class RoomScanner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val store = RoomMapStore(context)
     private val markers = ItemMarkers(session) { log(it) }
-    private val planeOverlays = PlaneOverlays(session)
     private val mapLock = Mutex()
     private var policy = KeyframePolicy()
-    private var camera: CameraStream? = null
     private var loop: Job? = null
     private var queue = Channel<Shot>(Channel.UNLIMITED)
     private var nextKeyframeId = 0
@@ -125,34 +122,28 @@ class RoomScanner(
         policy = KeyframePolicy()
         nextKeyframeId = 0
         queue = Channel(Channel.UNLIMITED)
-        _state.value = State(phase = Phase.MAPPING, showPlanes = _state.value.showPlanes)
-        log("部屋をゆっくり見回してください。床や机が見つかると色の付いた板が出ます")
+        _state.value = State(phase = Phase.MAPPING)
+        log("部屋をゆっくり見回してください。パネルの深度の画像が落ち着いたら「撮影を始める」を押してください")
         val device = ArDevice.getInstance(session)
         val planes = Plane.subscribe(session)
         loop = scope.launch {
             launch { analyzeLoop() }
-            var lastOverlay = 0L
             var lastPreview = 0L
             while (isActive) {
                 val now = System.currentTimeMillis()
                 val d = device.state.value
                 val tracking = d.trackingState == TrackingState.TRACKING
                 _state.update { it.copy(trackingOk = tracking, planes = planes.value.size, floorFound = floorHeight() != null) }
-                if (now - lastOverlay >= OVERLAY_INTERVAL_MS) {
-                    lastOverlay = now
-                    runCatching { planeOverlays.update() }.onFailure { log("平面の表示に失敗: $it") }
-                }
-                if (now - lastPreview >= PREVIEW_INTERVAL_MS) {
+                if (_state.value.phase == Phase.MAPPING && now - lastPreview >= PREVIEW_INTERVAL_MS) {
                     lastPreview = now
                     depthPreview()?.let { bmp -> _state.update { it.copy(depthPreview = bmp) } }
                 }
-                val cam = camera
-                if (tracking && cam != null && _state.value.phase == Phase.CAPTURING) {
+                if (tracking && _state.value.phase == Phase.CAPTURING) {
                     val forward = d.devicePose.rotation * Vector3.Forward
                     val auto = policy.update(System.currentTimeMillis(), forward)
                     if ((auto || captureRequested) && policy.count < policy.maxKeyframes) {
                         captureRequested = false
-                        capture(cam, d.devicePose)
+                        capture(device)
                         policy.markTaken(forward)
                     }
                 }
@@ -164,20 +155,8 @@ class RoomScanner(
     /** 見回しを終えて撮影を始める */
     fun startCapturing() {
         if (_state.value.phase != Phase.MAPPING) return
-        scope.launch {
-            val cam = runCatching { CameraStream.open(context) }
-                .onFailure { log("カメラを開けません: ${it.message}") }
-                .getOrNull() ?: return@launch
-            camera = cam
-            _state.update { it.copy(phase = Phase.CAPTURING) }
-            log("撮影を開始（カメラ ${cam.cameraId}、水平画角 ${"%.0f".format(cam.model.horizontalFovDeg)}°）。散らかったところへ顔を向けて止めてください")
-        }
-    }
-
-    /** 平面の板の表示を切り替える */
-    fun setShowPlanes(show: Boolean) {
-        planeOverlays.visible = show
-        _state.update { it.copy(showPlanes = show) }
+        _state.update { it.copy(phase = Phase.CAPTURING, depthPreview = null) }
+        log("撮影を開始。散らかったところへ顔を向けて1秒ほど止めてください")
     }
 
     /** 今の深度マップの画像（深度が使えなければ null） */
@@ -209,8 +188,6 @@ class RoomScanner(
     }
 
     private fun stopLoop() {
-        camera?.close()
-        camera = null
         loop = null
         _state.update { it.copy(phase = Phase.IDLE) }
     }
@@ -230,7 +207,6 @@ class RoomScanner(
         loop?.cancel()
         stopLoop()
         markers.clear()
-        planeOverlays.clear()
         scope.cancel()
     }
 
@@ -293,18 +269,23 @@ class RoomScanner(
     /** 前回のラベル・アンカー・保存ファイルを消す */
     private fun clearPrevious() {
         markers.clear()
-        planeOverlays.clear()
         store.load()?.items?.mapNotNull { it.anchorUuid }?.distinct()?.forEach { uuid ->
             runCatching { Anchor.unpersist(session, UUID.fromString(uuid)) }
         }
         store.clear()
     }
 
-    private suspend fun capture(cam: CameraStream, head: Pose) {
-        val depth = snapshotDepth()
-        val frame = runCatching { cam.nextFrame(timeoutMs = 3_000) }
+    /**
+     * 1枚撮る。発熱を抑えるため、カメラは撮るときだけ開く（開きっぱなしだと 30fps で JPEG を作り続ける）。
+     * 頭の姿勢と深度は、画像が届いた直後のものを使う（頭が止まっているときだけ撮るので、ずれは小さい）。
+     */
+    private suspend fun capture(device: ArDevice) {
+        val result = runCatching { CameraStream.open(context).use { it.model to it.nextFrame(timeoutMs = 5_000) } }
             .onFailure { log("撮影に失敗: ${it.message}") }
             .getOrNull() ?: return
+        val (cameraModel, frame) = result
+        val head = device.state.value.devicePose
+        val depth = snapshotDepth()
         val id = nextKeyframeId++
         // Gemini に送るのは縮小版。座標は 0〜1000 の正規化なので、縮小してもカメラモデルはそのまま使える
         val jpeg = withContext(Dispatchers.Default) {
@@ -323,7 +304,7 @@ class RoomScanner(
             _state.update { it.copy(keyframes = it.keyframes + 1, analyzing = it.analyzing + 1, map = it.map.copy(keyframes = it.map.keyframes + kf)) }
         }
         log("${id + 1} 枚目を撮影（${frame.exposure}${if (depth != null) "、深度あり" else ""}）")
-        queue.send(Shot(kf, head, jpeg, cam.model, depth))
+        queue.send(Shot(kf, head, jpeg, cameraModel, depth))
     }
 
     private suspend fun analyzeLoop() {
@@ -418,7 +399,7 @@ class RoomScanner(
         private const val POLL_MS = 100L
         private const val MAX_LOG_LINES = 30
         private const val PERSIST_TIMEOUT_MS = 5_000L
-        private const val OVERLAY_INTERVAL_MS = 1_000L
-        private const val PREVIEW_INTERVAL_MS = 300L
+        /** 深度の画像を更新する間隔。発熱を抑えるため控えめに */
+        private const val PREVIEW_INTERVAL_MS = 1_000L
     }
 }

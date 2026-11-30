@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -102,13 +101,11 @@ fun ScanScreen(modifier: Modifier = Modifier) {
                     OutlinedButton(onClick = { scanner.captureNow() }) { Text("今の方向を撮る") }
                 }
             }
-            Checkbox(checked = state.showPlanes, onCheckedChange = { scanner.setShowPlanes(it) })
-            Text("平面を表示")
         }
         if (state.phase == RoomScanner.Phase.MAPPING) {
             Text(
-                if (state.floorFound) "床が見つかりました。床・机・壁に色の板が出ていない所を見回してから「撮影を始める」を押してください"
-                else "まだ床が見つかっていません。足元や床の広い所を見てください",
+                "部屋をひととおり見回して、下の深度の画像が部屋の形に合ってきたら「撮影を始める」を押してください" +
+                    if (state.floorFound) "" else "（まだ床が見つかっていません）",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
