@@ -165,6 +165,15 @@ class ItemMarkers(
         markers[id]?.let { applyLook(it, look, note) }
     }
 
+    /** 物の情報（扱いなど）が変わったので、ラベルの文字と色を描き直す */
+    fun updateItem(item: MappedItem) {
+        val m = markers[item.id] ?: return
+        val updated = Marker(m.anchor, m.panel, m.view, item)
+        markers[item.id] = updated
+        val (look, note) = looks[item.id] ?: (Look.NORMAL to null)
+        applyLook(updated, look, note)
+    }
+
     /** すべてのラベルをスキャン中の見た目に戻す */
     fun resetLooks() {
         looks.clear()
@@ -274,15 +283,24 @@ class ItemMarkers(
 
     private fun style(view: TextView, item: MappedItem, look: Look, note: String?) {
         val storage = item.kind == ItemKind.STORAGE
-        val name = if (storage) "置き場: ${item.name}" else item.name
+        val discard = item.decision == Decision.DISCARD
+        val skip = item.decision == Decision.SKIP
+        val name = when {
+            storage && discard -> "捨て場: ${item.name}"
+            storage -> "置き場: ${item.name}"
+            discard -> "\uD83D\uDDD1 ${item.name}"
+            else -> item.name
+        }
+        val photo = if (item.keyframeId >= 0) "  \uD83D\uDCF7${item.keyframeId + 1}" else ""
         view.text = when (look) {
             Look.CURRENT -> "▶ ${item.name}" + (note?.let { "\n$it" } ?: "")
             Look.DESTINATION -> "ここへ: ${item.name}"
             Look.DIMMED -> name
-            else -> (if (storage) name else "${item.priority}. ${item.name}") +
+            else -> (if (storage) name else "${item.priority}. $name") +
+                (if (skip) "（対象外）" else "") +
                 (if (item.placement == Placement.ESTIMATED) "（位置は推定）" else "") +
                 // どの撮影画像で見つけたか（空間に浮かべた写真の番号）
-                "  \uD83D\uDCF7${item.keyframeId + 1}"
+                photo
         }
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (look == Look.CURRENT || look == Look.DESTINATION) 26f else 22f)
         view.setTextColor(if (look == Look.CURRENT) Color.BLACK else Color.WHITE)
@@ -292,8 +310,10 @@ class ItemMarkers(
                 when {
                     look == Look.CURRENT -> Color.argb(240, 255, 214, 0)
                     look == Look.DESTINATION -> Color.argb(240, 30, 160, 70)
-                    look == Look.DIMMED -> Color.argb(110, 70, 70, 70)
+                    look == Look.DIMMED || skip -> Color.argb(110, 70, 70, 70)
+                    storage && discard -> Color.argb(220, 120, 80, 50)
                     storage -> Color.argb(200, 30, 130, 70)
+                    discard -> Color.argb(230, 100, 90, 85)
                     item.priority == 1 -> Color.argb(230, 200, 40, 40)
                     item.priority == 2 -> Color.argb(230, 200, 120, 20)
                     else -> Color.argb(230, 40, 110, 200)

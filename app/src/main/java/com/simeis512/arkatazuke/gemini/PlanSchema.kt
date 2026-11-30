@@ -6,6 +6,8 @@ import org.json.JSONObject
 data class PlanDraft(
     val summary: String,
     val tasks: List<DraftTask>,
+    /** 始める前に用意する物（名前と、なぜ・どれだけ） */
+    val preparation: List<Pair<String, String>> = emptyList(),
 )
 
 data class DraftTask(
@@ -27,6 +29,18 @@ internal object PlanSchema {
           "type": "OBJECT",
           "properties": {
             "summary": { "type": "STRING", "description": "プラン全体の一言（何分くらいで、どこから片付けるか）" },
+            "preparation": {
+              "type": "ARRAY",
+              "description": "始める前に用意する物",
+              "items": {
+                "type": "OBJECT",
+                "properties": {
+                  "name": { "type": "STRING", "description": "用意する物（例: 45L のゴミ袋（燃える）2枚）" },
+                  "note": { "type": "STRING", "description": "何に使うか、短く" }
+                },
+                "required": ["name", "note"]
+              }
+            },
             "tasks": {
               "type": "ARRAY",
               "items": {
@@ -43,7 +57,7 @@ internal object PlanSchema {
               }
             }
           },
-          "required": ["summary", "tasks"]
+          "required": ["summary", "preparation", "tasks"]
         }
         """.trimIndent()
     )
@@ -63,6 +77,11 @@ internal object PlanSchema {
                 minutes = o.optInt("minutes", 1),
             )
         }
-        return PlanDraft(root.optString("summary"), tasks)
+        val prep = root.optJSONArray("preparation")
+        val preparation = if (prep == null) emptyList() else List(prep.length()) { i ->
+            val o = prep.getJSONObject(i)
+            o.optString("name") to o.optString("note")
+        }.filter { it.first.isNotBlank() }
+        return PlanDraft(root.optString("summary"), tasks, preparation)
     }
 }

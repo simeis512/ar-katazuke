@@ -10,6 +10,7 @@ import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import com.simeis512.arkatazuke.gemini.GeminiClient
+import com.simeis512.arkatazuke.scan.Decision
 import com.simeis512.arkatazuke.scan.FloatingText
 import com.simeis512.arkatazuke.scan.ItemKind
 import com.simeis512.arkatazuke.scan.ItemMarkers
@@ -108,7 +109,7 @@ class CleanupGuide(
         if (_state.value.planning) return
         if (scanner.state.value.running) return fail("スキャン中はプランを作れません。先に「終了して保存」を押してください")
         val map = currentMap() ?: return fail("保存されたマップがありません。先に「部屋スキャン」で部屋をスキャンしてください")
-        if (map.items.none { it.kind == ItemKind.CLUTTER }) return fail("マップに片付ける物がありません")
+        if (map.items.none { it.kind == ItemKind.CLUTTER && it.decision != Decision.SKIP }) return fail("片付ける物がありません（すべて対象外になっています）")
         stopGuide()
         _state.update { it.copy(planning = true, error = null, message = "Gemini がプランを作っています…") }
         scope.launch {
@@ -164,6 +165,15 @@ class CleanupGuide(
         val next = nextAfter(updated, index)
         _state.update { it.copy(plan = updated, current = next, message = "「${plan.tasks[index].title}」できました！") }
         if (next == null) finish() else if (s.guiding) applyLooks()
+    }
+
+    /** 準備リストのチェックを付け外しする */
+    fun togglePrep(index: Int) {
+        val plan = _state.value.plan ?: return
+        val p = plan.preparation.getOrNull(index) ?: return
+        val updated = plan.withPrepDone(index, !p.done)
+        save(updated)
+        _state.update { it.copy(plan = updated) }
     }
 
     /** 今のタスクを飛ばして、次のまだのタスクへ */
@@ -225,11 +235,14 @@ class CleanupGuide(
         val task = s.current?.let { plan.tasks.getOrNull(it) }
         val items = itemsById()
         val done = plan.tasks.filter { it.done }.flatMap { it.itemIds }.toSet()
+        val planned = plan.tasks.flatMap { it.itemIds }.toSet()
         for (item in items.values) {
             val look = when {
                 task != null && item.id in task.itemIds -> ItemMarkers.Look.CURRENT
                 task != null && item.id == task.destinationId -> ItemMarkers.Look.DESTINATION
                 item.id in done -> ItemMarkers.Look.HIDDEN
+                // 対象外にした物はガイド中は出さない
+                item.kind == ItemKind.CLUTTER && item.id !in planned -> ItemMarkers.Look.HIDDEN
                 else -> ItemMarkers.Look.DIMMED
             }
             val note = if (look == ItemMarkers.Look.CURRENT) task?.destination?.takeIf { it.isNotBlank() }?.let { "→ ${it}へ" } else null

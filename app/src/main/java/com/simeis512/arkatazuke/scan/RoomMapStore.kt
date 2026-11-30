@@ -56,8 +56,8 @@ class RoomMapStore(context: Context) {
     }
 
     companion object {
-        /** 2: 物ごとに kind（CLUTTER / STORAGE）を足した。1 も読める */
-        const val VERSION = 2
+        /** 2: 物ごとに kind（CLUTTER / STORAGE）を足した。3: decision を足した。1 と 2 も読める */
+        const val VERSION = 3
 
         fun toJson(map: RoomMap): JSONObject = JSONObject()
             .put("version", VERSION)
@@ -80,6 +80,7 @@ class RoomMapStore(context: Context) {
                             .put("seen_count", i.seenCount)
                             .put("seen_keyframes", JSONArray(i.seenKeyframes))
                             .put("kind", i.kind.name)
+                            .put("decision", i.decision.name)
                     )
                 }
             })
@@ -128,7 +129,12 @@ class RoomMapStore(context: Context) {
                         ?: listOf(i.optInt("keyframe_id")),
                     // version 1 には kind がない（すべて片付ける物）
                     kind = runCatching { ItemKind.valueOf(i.optString("kind")) }.getOrDefault(ItemKind.CLUTTER),
-                )
+                ).let { item ->
+                    // decision がなければ、置き場所は名前から推し、物は「しまう」にする
+                    val decision = runCatching { Decision.valueOf(i.optString("decision")) }.getOrNull()
+                        ?: if (item.kind == ItemKind.STORAGE) Decision.guessForPlace(item.name) else Decision.PUT_AWAY
+                    item.copy(decision = decision)
+                }
             }
             val keyframes = o.optJSONArray("keyframes").objects().map { k ->
                 Keyframe(

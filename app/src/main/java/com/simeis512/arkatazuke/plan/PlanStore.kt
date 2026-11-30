@@ -28,6 +28,9 @@ class PlanStore(mapStore: RoomMapStore) {
         fun toJson(plan: CleanupPlan): JSONObject = JSONObject()
             .put("version", VERSION)
             .put("summary", plan.summary)
+            .put("preparation", JSONArray().apply {
+                plan.preparation.forEach { put(JSONObject().put("name", it.name).put("note", it.note).put("done", it.done)) }
+            })
             .put("tasks", JSONArray().apply {
                 plan.tasks.forEach { t ->
                     put(
@@ -58,7 +61,12 @@ class PlanStore(mapStore: RoomMapStore) {
                     done = t.optBoolean("done"),
                 )
             }
-            return CleanupPlan(o.optString("summary"), tasks)
+            val prep = o.optJSONArray("preparation") ?: JSONArray()
+            val preparation = List(prep.length()) { i ->
+                val p = prep.getJSONObject(i)
+                PrepItem(p.optString("name"), p.optString("note"), p.optBoolean("done"))
+            }
+            return CleanupPlan(o.optString("summary"), tasks, preparation)
         }
     }
 }

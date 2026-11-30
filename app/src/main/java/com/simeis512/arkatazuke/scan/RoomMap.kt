@@ -42,7 +42,24 @@ data class MappedItem(
     val seenKeyframes: List<Int> = listOf(keyframeId),
     /** 片付ける物か、片付け先（収納・置き場所）か */
     val kind: ItemKind = ItemKind.CLUTTER,
+    /**
+     * どうするか。物なら「しまう／捨てる／今回は対象外」、置き場所なら「しまう所／捨てる所（ゴミ袋・ゴミ箱）／使わない」。
+     * スキャンのときに Gemini が仮に決め、片付けプランの画面で人が直す。
+     */
+    val decision: Decision = Decision.PUT_AWAY,
 )
+
+enum class Decision {
+    PUT_AWAY,
+    DISCARD,
+    SKIP;
+
+    companion object {
+        /** 置き場所の名前から、捨てる所かどうかを推す（kind や decision のない古いマップ用） */
+        fun guessForPlace(name: String): Decision =
+            if (listOf("ゴミ", "ごみ", "ゴミ箱", "ごみ箱", "くず", "屑").any { name.contains(it) }) DISCARD else PUT_AWAY
+    }
+}
 
 enum class ItemKind {
     /** 片付けが必要な物 */
@@ -143,7 +160,7 @@ object RoomMapMerger {
                 (old.placement != Placement.ESTIMATED && found.placement == Placement.ESTIMATED) ->
                 old.copy(seenCount = seen, priority = priority, seenKeyframes = keyframes)
             old.placement == Placement.ESTIMATED && found.placement != Placement.ESTIMATED ->
-                found.copy(id = old.id, seenCount = seen, priority = priority, seenKeyframes = keyframes)
+                found.copy(id = old.id, seenCount = seen, priority = priority, seenKeyframes = keyframes, decision = old.decision)
             else -> {
                 val w = old.seenCount.toFloat()
                 old.copy(

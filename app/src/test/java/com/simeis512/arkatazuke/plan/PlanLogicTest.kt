@@ -5,6 +5,7 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import com.simeis512.arkatazuke.gemini.DraftTask
 import com.simeis512.arkatazuke.gemini.PlanDraft
+import com.simeis512.arkatazuke.scan.Decision
 import com.simeis512.arkatazuke.scan.ItemKind
 import com.simeis512.arkatazuke.scan.MappedItem
 import com.simeis512.arkatazuke.scan.Placement
@@ -43,8 +44,8 @@ class PlanLogicTest {
             mapOf("i1" to "uuid-shirt", "i2" to "uuid-can", "i3" to "uuid-book", "s1" to "uuid-basket"),
             prompt.ids,
         )
-        assertTrue(prompt.text.contains("i2: 空き缶（衣類）優先度1"))
-        assertTrue(prompt.text.contains("s1: 洗濯かご"))
+        assertTrue(prompt.text.contains("i2: 空き缶（衣類）【しまう】優先度1"))
+        assertTrue(prompt.text.contains("s1: 洗濯かご【しまう所】"))
         assertFalse("長い ID は渡さない", prompt.text.contains("uuid-"))
     }
 
@@ -122,5 +123,28 @@ class PlanLogicTest {
         val angle = GuideMath.arrowAngleDeg(head, Vector3(0f, 1.5f, -2f))
         assertNotNull(angle)
         assertEquals(180f, kotlin.math.abs(angle!!), 0.5f)
+    }
+
+    @Test
+    fun skippedItemsStayOutOfThePlan() {
+        val m = map.copy(items = map.items.map {
+            when (it.id) {
+                "uuid-book" -> it.copy(decision = Decision.SKIP)
+                "uuid-can" -> it.copy(decision = Decision.DISCARD)
+                else -> it
+            }
+        })
+        val prompt = PlanPrompt.build(m)
+        assertFalse(prompt.text.contains("本"))
+        assertTrue(prompt.text.contains("空き缶（衣類）【捨てる】"))
+        // Gemini が対象外の物を入れてきても捨てる。残りにも入れない
+        val plan = PlanBuilder.build(PlanDraft("", listOf(task("i1", "i3"))), prompt.ids + ("i3" to "uuid-book"), m)
+        assertEquals(listOf(listOf("uuid-shirt"), listOf("uuid-can")), plan.tasks.map { it.itemIds })
+    }
+
+    @Test
+    fun placeNamesGuessTrash() {
+        assertEquals(Decision.DISCARD, Decision.guessForPlace("ゴミ箱"))
+        assertEquals(Decision.PUT_AWAY, Decision.guessForPlace("本棚"))
     }
 }

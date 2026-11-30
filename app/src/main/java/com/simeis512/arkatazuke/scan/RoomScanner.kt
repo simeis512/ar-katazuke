@@ -328,6 +328,62 @@ class RoomScanner(
         }
     }
 
+    /** 物の扱い（しまう／捨てる／対象外）や置き場所の役割を変え、ラベルを描き直して保存する */
+    fun setDecision(id: String, decision: Decision) {
+        scope.launch {
+            mapLock.withLock {
+                val map = _state.value.map
+                val item = map.items.firstOrNull { it.id == id } ?: return@withLock
+                val changed = item.copy(decision = decision)
+                markers.updateItem(changed)
+                _state.update { s -> s.copy(map = map.copy(items = map.items.map { if (it.id == id) changed else it })) }
+            }
+            if (_state.value.phase == Phase.IDLE) save()
+        }
+    }
+
+    /**
+     * 今見ている所（視線の先の面）に置き場所を足す。ゴミ袋を置いた所や、仮置きの箱など、スキャンで見つからなかった行き先を決める。
+     * 深度で面に当たればそこ、なければ平面、どちらもなければ 1.2m 先に置く。
+     */
+    fun addPlaceAtGaze(name: String, decision: Decision) {
+        if (_state.value.map.items.isEmpty() && _state.value.phase == Phase.IDLE) loadPrevious()
+        scope.launch {
+            val d = ArDevice.getInstance(session).state.value
+            if (d.trackingState != TrackingState.TRACKING) return@launch log("頭の位置が分からないので、置き場所を足せません")
+            val head = d.devicePose
+            val ray = Ray(head.translation, (head.rotation * Vector3.Forward).toNormalized())
+            val depthT = snapshotDepth()?.raycast(ray)
+            val plane = surfaceHits(ray).minByOrNull { it.distance }
+            val (position, placement) = when {
+                depthT != null -> ray.origin + ray.direction * depthT to Placement.DEPTH_HIT
+                plane != null -> plane.position to Placement.PLANE_HIT
+                else -> ray.origin + ray.direction * GAZE_FALLBACK_M to Placement.ESTIMATED
+            }
+            val item = MappedItem(
+                id = UUID.randomUUID().toString(),
+                name = name,
+                category = com.simeis512.arkatazuke.gemini.DetectionSchema.STORAGE_CATEGORY,
+                suggestedAction = "",
+                priority = 3,
+                position = position,
+                placement = placement,
+                surface = plane?.label.orEmpty(),
+                keyframeId = MANUAL_KEYFRAME,
+                box2d = emptyList(),
+                seenKeyframes = emptyList(),
+                kind = ItemKind.STORAGE,
+                decision = decision,
+            )
+            mapLock.withLock {
+                markers.show(item, head.translation)
+                _state.update { s -> s.copy(map = s.map.copy(items = s.map.items + item)) }
+            }
+            log("置き場所「$name」を足しました（%.2f m 先、%s）".format(Vector3.distance(head.translation, position), placement))
+            if (_state.value.phase == Phase.IDLE) save()
+        }
+    }
+
     /** 撮影した画像を空間に出す／隠す */
     fun setPhotosVisible(visible: Boolean) {
         photos.visible = visible
@@ -517,6 +573,7 @@ class RoomScanner(
                     keyframeId = shot.keyframe.id,
                     box2d = d.box2d,
                     kind = if (d.isStorage) ItemKind.STORAGE else ItemKind.CLUTTER,
+                    decision = if (d.discard) Decision.DISCARD else Decision.PUT_AWAY,
                 )
                 val (items, changed) = RoomMapMerger.add(map.items, found)
                 if (changed.seenCount == 1) added++
@@ -604,6 +661,12 @@ class RoomScanner(
         private const val POLL_MS = 100L
         private const val MAX_LOG_LINES = 30
         private const val PERSIST_TIMEOUT_MS = 5_000L
+
+        /** 人が足した置き場所の keyframeId（撮影画像がない） */
+        const val MANUAL_KEYFRAME = -1
+
+        /** provisional: 視線の先に面が見つからないときに置き場所を置く距離（メートル） */
+        private const val GAZE_FALLBACK_M = 1.2f
 
         /** 読み直したアンカーが追跡できるまで待つ時間 */
         private const val ANCHOR_WAIT_MS = 10_000L
