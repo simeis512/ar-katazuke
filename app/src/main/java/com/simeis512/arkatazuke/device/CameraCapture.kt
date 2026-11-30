@@ -115,8 +115,7 @@ object CameraCapture {
                 ?: error("JPEG をデコードできませんでした（${bytes.size} バイト）")
             val luma = meanLuma(bmp)
             val report = "ID $id から ${bmp.width}x${bmp.height} を取得（${bytes.size / 1024} KB, " +
-                "${elapsed} ms, ${frames}フレーム目, 平均輝度 ${"%.1f".format(luma)}/255）
-$exposure\n保存先: ${file.absolutePath}"
+                "${elapsed} ms, ${frames}フレーム目, 平均輝度 ${"%.1f".format(luma)}/255）\n$exposure\n保存先: ${file.absolutePath}"
             Log.i(TAG, report)
             return Result(bmp, report)
         } catch (e: Throwable) {
