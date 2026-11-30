@@ -460,8 +460,9 @@ class RoomScanner(
     fun nudgeDepth(id: String, deltaM: Float) {
         val map = _state.value.map
         val item = map.items.firstOrNull { it.id == id } ?: return
-        val viewer = map.keyframes.firstOrNull { it.id == item.keyframeId }?.headPosition ?: return
-        moveItem(id, DepthAdjust.move(item.position, viewer, deltaM))
+        // ラベルの面に垂直な向き（撮影時に物が見えた方向）に動かす
+        val pose = markers.worldPose(id) ?: return
+        moveItem(id, item.position + (pose.rotation * Vector3.Forward) * deltaM)
     }
 
     /** 物を position へ動かし（手で直した扱い）、ラベルを出し直す。スキャン後のマップならすぐ保存する */
@@ -471,8 +472,9 @@ class RoomScanner(
                 val map = _state.value.map
                 val item = map.items.firstOrNull { it.id == id } ?: return@withLock
                 val moved = item.copy(position = position, placement = Placement.MANUAL)
-                val head = ArDevice.getInstance(session).state.value.devicePose.translation
-                markers.show(moved, head)
+                val viewer = map.keyframes.firstOrNull { it.id == item.keyframeId }?.headPosition ?: position
+                // ラベルの向き（＝奥行きを動かす向き）は変えない
+                markers.show(moved, viewer, markers.worldPose(id)?.rotation)
                 _state.update { s -> s.copy(map = map.copy(items = map.items.map { if (it.id == id) moved else it })) }
                 log("「${item.name}」を手で動かしました（%.2f m）".format(Vector3.distance(item.position, position)))
             }

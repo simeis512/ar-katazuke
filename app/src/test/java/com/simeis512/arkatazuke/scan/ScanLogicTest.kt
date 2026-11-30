@@ -246,24 +246,40 @@ class ScanLogicTest {
     }
 
     @Test
-    fun ghost_appearsOnlyWhenDepthDisagrees() {
+    fun ghost_searchesAlongTheLabelAxis() {
         val w = wall(2f)
+        val axis = Vector3(0f, 0f, -1f)
         // ラベルが 1.2m 先（手前すぎる）→ 2m 先の壁にゴースト
-        val ghost = LabelAdjuster.findSurface(Vector3.Zero, Vector3(0f, 0f, -1.2f), w)
+        val ghost = LabelAdjuster.findSurface(Vector3(0f, 0f, -1.2f), axis, w)
         assertEquals(-2f, ghost!!.z, 0.03f)
         // ラベルがほぼ壁の位置 → ゴーストなし
-        assertEquals(null, LabelAdjuster.findSurface(Vector3.Zero, Vector3(0f, 0f, -1.95f), w))
+        assertEquals(null, LabelAdjuster.findSurface(Vector3(0f, 0f, -1.95f), axis, w))
+        // ラベルが壁の奥（3m）にあっても、手前の壁に戻せる
+        assertEquals(-2f, LabelAdjuster.findSurface(Vector3(0f, 0f, -3f), axis, w)!!.z, 0.03f)
         // 深度がなければゴーストなし
-        assertEquals(null, LabelAdjuster.findSurface(Vector3.Zero, Vector3(0f, 0f, -1.2f), null))
+        assertEquals(null, LabelAdjuster.findSurface(Vector3(0f, 0f, -1.2f), axis, null))
     }
 
     @Test
-    fun drag_upMovesFartherDownMovesNearer() {
-        val start = Vector3(0f, 0f, -1f)
-        val up = Quaternion.fromAxisAngle(Vector3.Right, 10f) * Vector3.Forward
-        val down = Quaternion.fromAxisAngle(Vector3.Right, -10f) * Vector3.Forward
-        assertTrue(LabelAdjuster.depthDelta(start, up) > 0f)
-        assertTrue(LabelAdjuster.depthDelta(start, down) < 0f)
+    fun drag_followsThePointerAlongTheAxis() {
+        val start = Vector3(0f, 0f, -2f)
+        val axis = Vector3(0f, 0f, -1f)
+        // 横（x=1）から軸上の z=-2.5 を指す → 0.5m 奥
+        val ray = Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -2.5f))
+        val t = LabelAdjuster.dragOffset(start, axis, ray, ray)
+        assertEquals(0.5f, t, 1e-3f)
+        // 軸とほぼ平行なら、手を 0.1m 前へ出した分の PUSH_GAIN 倍
+        val s0 = Ray(Vector3(0f, 0f, 0f), axis)
+        val s1 = Ray(Vector3(0f, 0f, -0.1f), axis)
+        assertEquals(0.1f * LabelAdjuster.PUSH_GAIN, LabelAdjuster.dragOffset(start, axis, s0, s1), 1e-4f)
+    }
+
+    @Test
+    fun labelAxis_isPerpendicularToTheLabelAndAwayFromTheViewer() {
+        val pose = ItemMarkers.facingPose(Vector3(0f, 0f, -2f), viewer = Vector3(0f, 1f, 0f))
+        val axis = LabelAdjuster.axisOf(pose)
+        val expected = (Vector3(0f, 0f, -2f) - Vector3(0f, 1f, 0f)).toNormalized()
+        assertEquals(0f, Vector3.angleBetween(axis, expected), 0.1f)
     }
 
     @Test

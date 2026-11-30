@@ -71,6 +71,27 @@ class DepthSnapshot(
         return null
     }
 
+    /**
+     * 光線の上で「深度マップの面の手前から奥へ入る」所をすべて返す（光線の始点からの距離）。
+     * 始点が物の陰（面より奥）にあっても使える。ラベルの奥行きを探し直すときに使う。
+     */
+    fun surfaceEntries(ray: Ray, maxDistance: Float = MAX_DISTANCE_M, step: Float = STEP_M): List<Float> {
+        val dir = ray.direction.toNormalized()
+        val entries = mutableListOf<Float>()
+        var wasFree: Boolean? = null
+        var t = 0f
+        while (t <= maxDistance) {
+            val s = sample(ray.origin + dir * t)
+            if (s != null) {
+                val free = s.first < s.second
+                if (wasFree == true && !free) entries += t
+                wasFree = free
+            }
+            t += step
+        }
+        return entries
+    }
+
     companion object {
         const val FIRST_ROW_IS_TOP = true
         const val MIN_DISTANCE_M = 0.25f

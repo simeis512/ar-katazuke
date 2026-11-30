@@ -59,11 +59,14 @@ class ItemMarkers(
 
     val anchorCount: Int get() = anchors.size
 
-    /** 物の位置にラベルを出す（すでにあれば出し直す）。近くのアンカーを使い、なければ作る */
-    fun show(item: MappedItem, headPosition: Vector3) {
+    /**
+     * 物の位置にラベルを出す（すでにあれば出し直す）。近くのアンカーを使い、なければ作る。
+     * ラベルは viewer（撮ったときの頭の位置）の方を向く。rotation を渡せばその向きのままにする
+     */
+    fun show(item: MappedItem, viewer: Vector3, rotation: Quaternion? = null) {
         remove(item.id)
         val shared = nearestAnchor(item.position) ?: createAnchor(item.position) ?: return
-        val world = facingPose(item.position, headPosition)
+        val world = rotation?.let { Pose(item.position, it) } ?: facingPose(item.position, viewer)
         val local = shared.anchor.state.value.pose.inverse compose world
         attachPanel(item, shared, local)
     }
@@ -100,17 +103,20 @@ class ItemMarkers(
         }.toMap()
     }
 
-    /** ラベルが今指している物の位置（ARCore の空間）。ラベルがなければ null */
-    fun worldPosition(id: String): Vector3? {
+    /** ラベルが今指している物の位置と、ラベルの向き（ARCore の空間）。ラベルがなければ null */
+    fun worldPose(id: String): Pose? {
         val m = markers[id] ?: return null
         val local = m.panel.getPose()
-        return (m.anchor.anchor.state.value.pose compose Pose(local.translation - LABEL_LIFT, local.rotation)).translation
+        return m.anchor.anchor.state.value.pose compose Pose(local.translation - LABEL_LIFT, local.rotation)
     }
 
-    /** ドラッグ中などに、ラベルだけを position（物の位置、ARCore の空間）へ動かす。マップは変えない */
-    fun placeLabelAt(id: String, position: Vector3, headPosition: Vector3) {
+    fun worldPosition(id: String): Vector3? = worldPose(id)?.translation
+
+    /** ドラッグ中などに、ラベルだけを position（物の位置、ARCore の空間）へ動かす。向きとマップは変えない */
+    fun placeLabelAt(id: String, position: Vector3) {
         val m = markers[id] ?: return
-        val local = m.anchor.anchor.state.value.pose.inverse compose facingPose(position, headPosition)
+        val rotation = worldPose(id)?.rotation ?: return
+        val local = m.anchor.anchor.state.value.pose.inverse compose Pose(position, rotation)
         m.panel.setPose(Pose(local.translation + LABEL_LIFT, local.rotation))
     }
 
@@ -223,11 +229,15 @@ class ItemMarkers(
          */
         const val SHARE_RADIUS_M = 1.2f
 
-        /** position に置き、水平方向に頭の方を向く姿勢（パネルの表 +Z を頭へ向ける） */
-        fun facingPose(position: Vector3, headPosition: Vector3): Pose {
-            val toHead = (headPosition - position).copy(y = 0f)
-            val rotation = if (toHead.lengthSquared < 1e-6f) Quaternion.Identity
-            else Quaternion.fromLookTowards(toHead.toNormalized(), Vector3.Up)
+        /**
+         * position に置き、viewer の方を向く姿勢（パネルの表 +Z を viewer へ向ける）。
+         * viewer は物を撮ったときの頭の位置。ラベルの面に垂直な向き（+Z の逆）が、
+         * その写真の中で物が見えた方向になり、奥行きを直すときはこの向きにだけ動かす。
+         */
+        fun facingPose(position: Vector3, viewer: Vector3): Pose {
+            val toViewer = viewer - position
+            val rotation = if (toViewer.lengthSquared < 1e-6f) Quaternion.Identity
+            else Quaternion.fromLookTowards(toViewer.toNormalized(), Vector3.Up)
             return Pose(position, rotation)
         }
     }
