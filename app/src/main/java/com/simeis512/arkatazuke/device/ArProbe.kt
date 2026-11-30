@@ -1,6 +1,7 @@
 package com.simeis512.arkatazuke.device
 
 import android.content.Context
+import android.os.Build
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.util.Log
@@ -12,6 +13,7 @@ import androidx.xr.arcore.RenderViewpoint
 import androidx.xr.arcore.Plane
 import androidx.xr.arcore.hitTest
 import androidx.xr.runtime.AnchorPersistenceMode
+import androidx.xr.runtime.Config
 import androidx.xr.runtime.DepthEstimationMode
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
@@ -42,11 +44,11 @@ object ArProbe {
 
         val configured = runCatching {
             session.configure(
-                session.config.copy(
-                    deviceTracking = DeviceTrackingMode.SPATIAL,
-                    planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
-                    anchorPersistence = AnchorPersistenceMode.LOCAL,
-                )
+                Config.Builder(session.config)
+                    .setDeviceTracking(DeviceTrackingMode.SPATIAL)
+                    .setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL)
+                    .setAnchorPersistence(AnchorPersistenceMode.LOCAL)
+                    .build()
             )
         }
         log("configure: ${configured.fold({ it.javaClass.simpleName }, { "例外 ${it.javaClass.simpleName}: ${it.message}" })}")
@@ -101,7 +103,7 @@ object ArProbe {
     /** 深度推定（DepthEstimationMode）が使えるか。左右の表示の視点と深度マップを調べる */
     private suspend fun probeDepth(session: Session): List<String> = buildList {
         for (mode in listOf(DepthEstimationMode.SMOOTH_ONLY, DepthEstimationMode.RAW_ONLY)) {
-            val r = runCatching { session.configure(session.config.copy(depthEstimation = mode)) }
+            val r = runCatching { session.configure(Config.Builder(session.config).setDepthEstimation(mode).build()) }
             add("深度 $mode configure: ${r.fold({ it.javaClass.simpleName + ((it as? SessionConfigureUnknownError)?.errorMessage ?: "") }, { "例外 $it" })}")
             if (r.getOrNull() !is SessionConfigureSuccess) continue
             delay(2_000)
@@ -128,7 +130,7 @@ object ArProbe {
             }
             break
         }
-        runCatching { session.configure(session.config.copy(depthEstimation = DepthEstimationMode.DISABLED)) }
+        runCatching { session.configure(Config.Builder(session.config).setDepthEstimation(DepthEstimationMode.DISABLED).build()) }
     }
 
     /** 外向きカメラの内部パラメータと取り付け位置（LENS_POSE_*）。カメラ画像の点を3Dに戻すのに使う */
@@ -144,10 +146,14 @@ object ArProbe {
             append(" 画素配列=").append(c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE))
             append(" 有効領域=").append(c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
             append(" 向き=").append(c.get(CameraCharacteristics.SENSOR_ORIENTATION))
-            append(" LENS_POSE_REFERENCE=").append(c.get(CameraCharacteristics.LENS_POSE_REFERENCE))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                append(" LENS_POSE_REFERENCE=").append(c.get(CameraCharacteristics.LENS_POSE_REFERENCE))
+            }
             append(" 平行移動=").append(c.get(CameraCharacteristics.LENS_POSE_TRANSLATION)?.joinToString())
             append(" 回転=").append(c.get(CameraCharacteristics.LENS_POSE_ROTATION)?.joinToString())
-            append(" 歪み=").append(c.get(CameraCharacteristics.LENS_DISTORTION)?.joinToString())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                append(" 歪み=").append(c.get(CameraCharacteristics.LENS_DISTORTION)?.joinToString())
+            }
         }
     }
 }

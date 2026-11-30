@@ -66,7 +66,7 @@ class FloatingText(
     }
 
     fun dispose() {
-        panel?.dispose()
+        panel?.parent = null
         panel = null
         view = null
     }

@@ -37,7 +37,7 @@ class RayLine(private val session: Session) {
     }
 
     fun dispose() {
-        panel?.dispose()
+        panel?.parent = null
         panel = null
     }
 

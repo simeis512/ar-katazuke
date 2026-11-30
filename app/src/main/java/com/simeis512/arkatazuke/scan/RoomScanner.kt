@@ -14,6 +14,7 @@ import androidx.xr.arcore.Plane
 import androidx.xr.arcore.PlaneType
 import androidx.xr.arcore.hitTest
 import androidx.xr.runtime.AnchorPersistenceMode
+import androidx.xr.runtime.Config
 import androidx.xr.runtime.DepthEstimationMode
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
@@ -295,23 +296,23 @@ class RoomScanner(
             scene.addSpatialCapabilitiesChangedListener { log("空間の機能が変わりました: ${it.joinToString()}") }
         }
         log("空間の機能: ${scene.spatialCapabilities.joinToString()}。フル空間に切り替えます")
-        runCatching { scene.requestFullSpaceMode() }.onFailure { log("フル空間に切り替えられません: $it") }
+        runCatching { scene.requestFullSpace() }.onFailure { log("フル空間に切り替えられません: $it") }
     }
 
     /** ホーム空間に戻す（ラベルは見えなくなる） */
     fun exitFullSpace() {
-        runCatching { session.scene.requestHomeSpaceMode() }
+        runCatching { session.scene.requestHomeSpace() }
     }
 
     private fun configure(): Boolean {
         fun tryConfigure(depth: DepthEstimationMode) = runCatching {
             session.configure(
-                session.config.copy(
-                    deviceTracking = DeviceTrackingMode.SPATIAL,
-                    planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
-                    anchorPersistence = AnchorPersistenceMode.LOCAL,
-                    depthEstimation = depth,
-                )
+                Config.Builder(session.config)
+                    .setDeviceTracking(DeviceTrackingMode.SPATIAL)
+                    .setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL)
+                    .setAnchorPersistence(AnchorPersistenceMode.LOCAL)
+                    .setDepthEstimation(depth)
+                    .build()
             )
         }
         // 深度は服の山や袋の奥行きに使う。使えなければ平面だけで続ける

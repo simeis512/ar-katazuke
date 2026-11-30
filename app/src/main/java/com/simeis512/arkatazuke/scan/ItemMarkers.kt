@@ -121,14 +121,14 @@ class ItemMarkers(
     }
 
     fun remove(id: String) {
-        markers.remove(id)?.panel?.dispose()
+        markers.remove(id)?.panel?.parent = null
     }
 
     fun clear() {
-        markers.values.forEach { it.panel.dispose() }
+        markers.values.forEach { it.panel.parent = null }
         markers.clear()
         anchors.forEach {
-            it.space.dispose()
+            it.space.parent = null
             it.anchor.detach()
         }
         anchors.clear()
