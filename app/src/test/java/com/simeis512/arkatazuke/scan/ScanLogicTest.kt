@@ -258,6 +258,26 @@ class ScanLogicTest {
     }
 
     @Test
+    fun drag_upMovesFartherDownMovesNearer() {
+        val start = Vector3(0f, 0f, -1f)
+        val up = Quaternion.fromAxisAngle(Vector3.Right, 10f) * Vector3.Forward
+        val down = Quaternion.fromAxisAngle(Vector3.Right, -10f) * Vector3.Forward
+        assertTrue(LabelAdjuster.depthDelta(start, up) > 0f)
+        assertTrue(LabelAdjuster.depthDelta(start, down) < 0f)
+    }
+
+    @Test
+    fun rayLine_runsAlongTheLineAndFacesTheHead() {
+        val from = Vector3(0f, 0f, 0f)
+        val to = Vector3(0f, 0f, -2f)
+        val pose = RayLine.linePose(from, to, head = Vector3(0f, 1f, -1f))!!
+        assertEquals(-1f, pose.translation.z, 1e-4f)
+        // パネルの縦 (+Y) が線の向き、表 (+Z) が頭の方
+        assertEquals(0f, Vector3.angleBetween(pose.rotation * Vector3.Up, Vector3(0f, 0f, -1f)), 0.1f)
+        assertEquals(0f, Vector3.angleBetween(pose.rotation * Vector3.Backward, Vector3.Up), 0.1f)
+    }
+
+    @Test
     fun keyframePolicy_reportsStillness() {
         val policy = KeyframePolicy(maxStillSpeedDegPerSec = 12f)
         policy.update(0, Vector3.Forward)

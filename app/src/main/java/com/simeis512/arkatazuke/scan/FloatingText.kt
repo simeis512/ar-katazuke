@@ -24,6 +24,9 @@ class FloatingText(
     private val textSp: Float,
     private val background: Int,
 ) {
+    /** タップされたとき（null なら何もしない） */
+    var onClick: (() -> Unit)? = null
+
     private var panel: PanelEntity? = null
     private var view: TextView? = null
 
@@ -33,6 +36,7 @@ class FloatingText(
         val inActivity = scene.perceptionSpace.transformPoseTo(pose, scene.activitySpace)
         val p = panel ?: runCatching {
             val v = TextView(session.context).apply {
+                setOnClickListener { onClick?.invoke() }
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)

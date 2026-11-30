@@ -41,8 +41,10 @@ class ItemMarkers(
         /** ラベルがタップされた */
         fun onTap(id: String)
 
-        /** ラベルがドラッグで動かされた。position は物の新しい位置（ARCore の空間） */
-        fun onDragged(id: String, position: Vector3)
+        /** ラベルのドラッグが始まった・動いた・終わった。ray は入力（ポインター）の光線 */
+        fun onDragStart(id: String, ray: Ray)
+        fun onDragUpdate(id: String, ray: Ray)
+        fun onDragEnd(id: String, ray: Ray)
     }
 
     var listener: Listener? = null
@@ -105,6 +107,13 @@ class ItemMarkers(
         return (m.anchor.anchor.state.value.pose compose Pose(local.translation - LABEL_LIFT, local.rotation)).translation
     }
 
+    /** ドラッグ中などに、ラベルだけを position（物の位置、ARCore の空間）へ動かす。マップは変えない */
+    fun placeLabelAt(id: String, position: Vector3, headPosition: Vector3) {
+        val m = markers[id] ?: return
+        val local = m.anchor.anchor.state.value.pose.inverse compose facingPose(position, headPosition)
+        m.panel.setPose(Pose(local.translation + LABEL_LIFT, local.rotation))
+    }
+
     fun remove(id: String) {
         markers.remove(id)?.panel?.dispose()
     }
@@ -152,15 +161,21 @@ class ItemMarkers(
     }
 
     /** ドラッグで動かせるようにし、離したら新しい位置を知らせる */
+    /**
+     * ドラッグを受け取る。位置はシステムに任せず（自由に動いてしまうので）、Listener が奥行きだけ動かす。
+     */
     private fun enableInteraction(id: String, panel: PanelEntity) {
         val movable = MovableComponent.createCustomMovable(session, scaleInZ = false, executor = null, object : EntityMoveListener {
+            override fun onMoveStart(entity: Entity, initialInputRay: Ray, initialPose: Pose, initialScale: Float, initialParent: Entity) {
+                listener?.onDragStart(id, initialInputRay)
+            }
+
             override fun onMoveUpdate(entity: Entity, currentInputRay: Ray, currentPose: Pose, currentScale: Float) {
-                entity.setPose(currentPose)
+                listener?.onDragUpdate(id, currentInputRay)
             }
 
             override fun onMoveEnd(entity: Entity, finalInputRay: Ray, finalPose: Pose, finalScale: Float, updatedParent: Entity?) {
-                entity.setPose(finalPose)
-                worldPosition(id)?.let { listener?.onDragged(id, it) }
+                listener?.onDragEnd(id, finalInputRay)
             }
         })
         if (!panel.addComponent(movable)) onError("ラベルをドラッグできるようにできません")
