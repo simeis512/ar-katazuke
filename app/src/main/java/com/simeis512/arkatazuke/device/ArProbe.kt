@@ -7,13 +7,17 @@ import android.util.Log
 import androidx.xr.arcore.Anchor
 import androidx.xr.arcore.AnchorCreateSuccess
 import androidx.xr.arcore.ArDevice
+import androidx.xr.arcore.Depth
+import androidx.xr.arcore.RenderViewpoint
 import androidx.xr.arcore.Plane
 import androidx.xr.arcore.hitTest
 import androidx.xr.runtime.AnchorPersistenceMode
+import androidx.xr.runtime.DepthEstimationMode
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionConfigureSuccess
+import androidx.xr.runtime.SessionConfigureUnknownError
 import androidx.xr.runtime.math.Ray
 import androidx.xr.runtime.math.Vector3
 import kotlinx.coroutines.delay
@@ -86,11 +90,45 @@ object ArProbe {
         }
 
         log(describeCameraGeometry(context))
+        probeDepth(session).forEach(::log)
 
         // ARCore を動かしたまま Camera2 で撮る
         val shot = runCatching { CameraCapture.captureOne(context) }
         log("ARCore 動作中の Camera2: ${shot.fold({ it.report.lineSequence().first() }, { "失敗 ${it.javaClass.simpleName}: ${it.message}" })}")
         return lines.joinToString("\n")
+    }
+
+    /** 深度推定（DepthEstimationMode）が使えるか。左右の表示の視点と深度マップを調べる */
+    private suspend fun probeDepth(session: Session): List<String> = buildList {
+        for (mode in listOf(DepthEstimationMode.SMOOTH_ONLY, DepthEstimationMode.RAW_ONLY)) {
+            val r = runCatching { session.configure(session.config.copy(depthEstimation = mode)) }
+            add("深度 $mode configure: ${r.fold({ it.javaClass.simpleName + ((it as? SessionConfigureUnknownError)?.errorMessage ?: "") }, { "例外 $it" })}")
+            if (r.getOrNull() !is SessionConfigureSuccess) continue
+            delay(2_000)
+            for ((name, get) in listOf<Pair<String, () -> Depth>>(
+                "left" to { Depth.left(session) }, "right" to { Depth.right(session) }, "mono" to { Depth.mono(session) },
+            )) {
+                val d = runCatching(get)
+                val depth = d.getOrNull()
+                if (depth == null) { add("Depth.$name: ${d.exceptionOrNull()?.message}"); continue }
+                val st = depth.state.value
+                val map = st.smoothDepthMap ?: st.rawDepthMap
+                val center = map?.let { it.get((st.height / 2) * st.width + st.width / 2) }
+                add("Depth.$name: ${st.width}x${st.height} smooth=${st.smoothDepthMap != null} raw=${st.rawDepthMap != null} 中央=${center}m")
+            }
+            for ((name, get) in listOf<Pair<String, () -> RenderViewpoint>>(
+                "left" to { RenderViewpoint.left(session) }, "mono" to { RenderViewpoint.mono(session) },
+            )) {
+                val v = runCatching(get).getOrNull()?.state?.value
+                if (v == null) { add("RenderViewpoint.$name: なし"); continue }
+                val f = v.fieldOfView
+                add("RenderViewpoint.$name: localPose=${v.localPose.translation} 画角 左%.1f 右%.1f 上%.1f 下%.1f°".format(
+                    Math.toDegrees(f.angleLeft.toDouble()), Math.toDegrees(f.angleRight.toDouble()),
+                    Math.toDegrees(f.angleUp.toDouble()), Math.toDegrees(f.angleDown.toDouble())))
+            }
+            break
+        }
+        runCatching { session.configure(session.config.copy(depthEstimation = DepthEstimationMode.DISABLED)) }
     }
 
     /** 外向きカメラの内部パラメータと取り付け位置（LENS_POSE_*）。カメラ画像の点を3Dに戻すのに使う */

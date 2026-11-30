@@ -16,6 +16,29 @@ class RoomMapStore(context: Context) {
 
     fun keyframeFile(id: Int): File = File(dir, "keyframe_$id.jpg")
 
+    /**
+     * 深度マップを保存する（調査用）。keyframe_<id>_depth.f32 は float32 リトルエンディアンの行優先、
+     * keyframe_<id>_depth.json に大きさと視点の姿勢・視野角を書く。
+     */
+    fun saveDepth(id: Int, d: DepthSnapshot) {
+        val bytes = java.nio.ByteBuffer.allocate(d.depth.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bytes.asFloatBuffer().put(d.depth)
+        File(dir, "keyframe_${id}_depth.f32").writeBytes(bytes.array())
+        val p = d.viewPose
+        File(dir, "keyframe_${id}_depth.json").writeText(
+            JSONObject()
+                .put("width", d.width)
+                .put("height", d.height)
+                .put("view_position", vec(p.translation))
+                .put("view_rotation", JSONArray(listOf(p.rotation.x, p.rotation.y, p.rotation.z, p.rotation.w).map { it.toDouble() }))
+                .put("angle_left", d.angleLeft.toDouble())
+                .put("angle_right", d.angleRight.toDouble())
+                .put("angle_up", d.angleUp.toDouble())
+                .put("angle_down", d.angleDown.toDouble())
+                .toString(2)
+        )
+    }
+
     /** スキャンのログ（adb で読む用） */
     val logFile: File get() = File(dir, "scan_log.txt")
 
@@ -120,7 +143,7 @@ class RoomMapStore(context: Context) {
             return RoomMap(items, keyframes, planes)
         }
 
-        private fun vec(v: Vector3) = JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
+        internal fun vec(v: Vector3) = JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
         private fun vec(a: JSONArray) = Vector3(a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat())
         private fun JSONArray?.objects(): List<JSONObject> =
             if (this == null) emptyList() else List(length()) { getJSONObject(it) }

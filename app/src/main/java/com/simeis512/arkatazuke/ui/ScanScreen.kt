@@ -36,6 +36,7 @@ internal val LocalRoomScanner = staticCompositionLocalOf<RoomScanner?> { null }
 internal val AR_PERMISSIONS = listOf(
     "android.permission.SCENE_UNDERSTANDING_COARSE",
     "android.permission.HEAD_TRACKING",
+    "android.permission.SCENE_UNDERSTANDING_FINE",
     Manifest.permission.CAMERA,
 )
 
@@ -111,7 +112,11 @@ fun ScanScreen(modifier: Modifier = Modifier) {
                     Text(
                         "位置 (%.2f, %.2f, %.2f) m ・ %s ・ %d 枚で検出%s".format(
                             p.x, p.y, p.z,
-                            if (item.placement == Placement.PLANE_HIT) "面: ${item.surface}" else "推定",
+                            when (item.placement) {
+                                Placement.PLANE_HIT -> "面: ${item.surface}"
+                                Placement.DEPTH_HIT -> "深度"
+                                Placement.ESTIMATED -> "推定"
+                            },
                             item.seenCount,
                             if (item.anchorUuid != null) " ・ アンカー保存済み" else "",
                         ),

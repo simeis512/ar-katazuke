@@ -6,10 +6,14 @@ import android.util.Log
 import androidx.xr.arcore.Anchor
 import androidx.xr.arcore.AnchorCreateSuccess
 import androidx.xr.arcore.ArDevice
+import androidx.xr.arcore.Depth
+import androidx.xr.arcore.PlaneLabel
+import androidx.xr.arcore.RenderViewpoint
 import androidx.xr.arcore.Plane
 import androidx.xr.arcore.PlaneType
 import androidx.xr.arcore.hitTest
 import androidx.xr.runtime.AnchorPersistenceMode
+import androidx.xr.runtime.DepthEstimationMode
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
 import androidx.xr.runtime.Session
@@ -80,8 +84,9 @@ class RoomScanner(
     private var nextKeyframeId = 0
     private var captureRequested = false
     private var watchingCapabilities = false
+    private var depthEnabled = false
 
-    private class Shot(val keyframe: Keyframe, val head: Pose, val jpeg: ByteArray, val camera: CameraModel)
+    private class Shot(val keyframe: Keyframe, val head: Pose, val jpeg: ByteArray, val camera: CameraModel, val depth: DepthSnapshot?)
 
     private fun log(s: String) {
         Log.i(TAG, s)
@@ -198,18 +203,40 @@ class RoomScanner(
     }
 
     private fun configure(): Boolean {
-        val result = runCatching {
+        fun tryConfigure(depth: DepthEstimationMode) = runCatching {
             session.configure(
                 session.config.copy(
                     deviceTracking = DeviceTrackingMode.SPATIAL,
                     planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
                     anchorPersistence = AnchorPersistenceMode.LOCAL,
+                    depthEstimation = depth,
                 )
             )
+        }
+        // 深度は服の山や袋の奥行きに使う。使えなければ平面だけで続ける
+        var result = tryConfigure(DepthEstimationMode.SMOOTH_ONLY)
+        depthEnabled = result.getOrNull() is SessionConfigureSuccess
+        if (!depthEnabled) {
+            log("深度推定を使えません（${result.exceptionOrNull()?.message ?: result.getOrNull()?.javaClass?.simpleName}）。平面だけで位置を決めます")
+            result = tryConfigure(DepthEstimationMode.DISABLED)
         }
         val ok = result.getOrNull() is SessionConfigureSuccess
         if (!ok) log("ARCore の設定に失敗: ${result.exceptionOrNull()?.message ?: result.getOrNull()?.javaClass?.simpleName}")
         return ok
+    }
+
+    /** 今の左目の深度マップと視点を写し取る（バッファは ARCore が使い回すのでコピーする） */
+    private fun snapshotDepth(): DepthSnapshot? {
+        if (!depthEnabled) return null
+        return runCatching {
+            val st = Depth.left(session).state.value
+            val buf = st.smoothDepthMap ?: st.rawDepthMap ?: return null
+            val view = RenderViewpoint.left(session).state.value
+            val data = FloatArray(st.width * st.height)
+            buf.duplicate().apply { rewind() }.get(data)
+            val f = view.fieldOfView
+            DepthSnapshot(st.width, st.height, data, view.pose, f.angleLeft, f.angleRight, f.angleUp, f.angleDown)
+        }.onFailure { log("深度を取れません: $it") }.getOrNull()
     }
 
     /** 前回のラベル・アンカー・保存ファイルを消す */
@@ -222,6 +249,7 @@ class RoomScanner(
     }
 
     private suspend fun capture(cam: CameraStream, head: Pose) {
+        val depth = snapshotDepth()
         val frame = runCatching { cam.nextFrame(timeoutMs = 3_000) }
             .onFailure { log("撮影に失敗: ${it.message}") }
             .getOrNull() ?: return
@@ -233,14 +261,17 @@ class RoomScanner(
             ImageUtil.toJpeg(ImageUtil.scaleDown(bmp))
         } ?: return log("画像をデコードできませんでした")
         val file = store.keyframeFile(id)
-        withContext(Dispatchers.IO) { file.writeBytes(jpeg) }
+        withContext(Dispatchers.IO) {
+            file.writeBytes(jpeg)
+            depth?.let { store.saveDepth(id, it) }
+        }
         val r = head.rotation
         val kf = Keyframe(id, file.name, System.currentTimeMillis(), head.translation, listOf(r.x, r.y, r.z, r.w))
         mapLock.withLock {
             _state.update { it.copy(keyframes = it.keyframes + 1, analyzing = it.analyzing + 1, map = it.map.copy(keyframes = it.map.keyframes + kf)) }
         }
-        log("${id + 1} 枚目を撮影（${frame.exposure}）")
-        queue.send(Shot(kf, head, jpeg, cam.model))
+        log("${id + 1} 枚目を撮影（${frame.exposure}${if (depth != null) "、深度あり" else ""}）")
+        queue.send(Shot(kf, head, jpeg, cam.model, depth))
     }
 
     private suspend fun analyzeLoop() {
@@ -257,12 +288,18 @@ class RoomScanner(
 
     private suspend fun analyze(shot: Shot) {
         val detected = gemini().detectItems(shot.jpeg)
-        val placer = ItemPlacer(shot.camera, ::surfaceHits)
+        val placer = ItemPlacer(
+            camera = shot.camera,
+            hitTest = ::surfaceHits,
+            depthHit = { ray -> shot.depth?.raycast(ray) },
+            floorY = floorHeight(),
+        )
         var added = 0
         mapLock.withLock {
             var map = _state.value.map
             for (d in detected) {
                 val placed = placer.place(shot.head, d.box2d)
+                log("  ${d.name}: ${placed.placement} ${placed.surface} 平面=${placed.planeDistance?.let { "%.2f".format(it) }} 深度=${placed.depthDistance?.let { "%.2f".format(it) }}")
                 val found = MappedItem(
                     id = UUID.randomUUID().toString(),
                     name = d.name,
@@ -285,6 +322,12 @@ class RoomScanner(
         }
         log("${shot.keyframe.id + 1} 枚目: ${detected.size} 件を検出（新規 $added 件）")
     }
+
+    /** 床の高さ。見つかっている床の平面のうち一番低いもの */
+    private fun floorHeight(): Float? = Plane.subscribe(session).value
+        .map { it.state.value }
+        .filter { it.label == PlaneLabel.FLOOR && it.trackingState == TrackingState.TRACKING }
+        .minOfOrNull { it.centerPose.translation.y }
 
     private fun surfaceHits(ray: Ray): List<SurfaceHit> =
         runCatching { hitTest(session, ray) }.getOrDefault(emptyList()).mapNotNull { hit ->

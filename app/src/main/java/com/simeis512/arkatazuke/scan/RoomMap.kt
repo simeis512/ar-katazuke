@@ -41,6 +41,9 @@ data class MappedItem(
 enum class Placement {
     /** 平面へのヒットテストで決めた */
     PLANE_HIT,
+
+    /** 深度マップで物の表面に当てて決めた */
+    DEPTH_HIT,
     /** 平面が見つからず、決め打ちの距離に置いた */
     ESTIMATED,
 }
@@ -89,9 +92,9 @@ object RoomMapMerger {
         val keyframes = old.seenKeyframes + found.keyframeId
         val priority = minOf(old.priority, found.priority)
         val merged = when {
-            old.placement == Placement.PLANE_HIT && found.placement == Placement.ESTIMATED ->
+            old.placement != Placement.ESTIMATED && found.placement == Placement.ESTIMATED ->
                 old.copy(seenCount = seen, priority = priority, seenKeyframes = keyframes)
-            old.placement == Placement.ESTIMATED && found.placement == Placement.PLANE_HIT ->
+            old.placement == Placement.ESTIMATED && found.placement != Placement.ESTIMATED ->
                 found.copy(id = old.id, seenCount = seen, priority = priority, seenKeyframes = keyframes)
             else -> {
                 val w = old.seenCount.toFloat()

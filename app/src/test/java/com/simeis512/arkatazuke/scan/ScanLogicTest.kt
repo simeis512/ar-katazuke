@@ -71,7 +71,7 @@ class ScanLogicTest {
     @Test
     fun placer_fallsBackWhenNothingIsHit() {
         val head = Pose(Vector3(0f, 1.5f, 0f))
-        val placed = ItemPlacer(camera) { emptyList() }.place(head, listOf(400, 400, 600, 600))
+        val placed = ItemPlacer(camera, { emptyList() }).place(head, listOf(400, 400, 600, 600))
         assertEquals(Placement.ESTIMATED, placed.placement)
         assertVec(Vector3(0f, 1.5f, -ItemPlacer.FALLBACK_DISTANCE_M), placed.position)
     }
@@ -161,5 +161,48 @@ class ScanLogicTest {
             t += 100
             yaw += 5f
         }
+    }
+
+    private fun wall(distance: Float) = DepthSnapshot(
+        width = 32, height = 32, depth = FloatArray(32 * 32) { distance }, viewPose = Pose(),
+        angleLeft = Math.toRadians(-30.0).toFloat(), angleRight = Math.toRadians(30.0).toFloat(),
+        angleUp = Math.toRadians(20.0).toFloat(), angleDown = Math.toRadians(-20.0).toFloat(),
+    )
+
+    @Test
+    fun depthRaycast_hitsWallInFront() {
+        val w = wall(2f)
+        assertEquals(2f, w.raycast(Ray(Vector3.Zero, Vector3.Forward))!!, 0.03f)
+        // 10度右へ: 像面からの距離が 2m になるのは 2/cos10° ≒ 2.03m 先
+        val dir = Quaternion.fromAxisAngle(Vector3.Up, -10f) * Vector3.Forward
+        assertEquals(2.03f, w.raycast(Ray(Vector3.Zero, dir))!!, 0.03f)
+        // 視野の外は当たらない
+        assertEquals(null, w.raycast(Ray(Vector3.Zero, Vector3.Backward)))
+    }
+
+    @Test
+    fun placer_prefersDepthWhenObjectIsAboveFloor() {
+        // 床の手前 1m に盛り上がった物がある: 深度は平面より近い
+        val head = Pose(Vector3(0f, 1.5f, 0f), Quaternion.fromAxisAngle(Vector3.Right, -45f))
+        val placer = ItemPlacer(camera, floorAt(0f), depthHit = { 1.0f })
+        val placed = placer.place(head, listOf(450, 450, 550, 550))
+        assertEquals(Placement.DEPTH_HIT, placed.placement)
+        assertEquals(1.0f, Vector3.distance(head.translation, placed.position), 1e-3f)
+    }
+
+    @Test
+    fun placer_keepsPlaneWhenDepthAgrees() {
+        val head = Pose(Vector3(0f, 1.5f, 0f), Quaternion.fromAxisAngle(Vector3.Right, -45f))
+        val placer = ItemPlacer(camera, floorAt(0f), depthHit = { ray -> floorAt(0f)(ray).first().distance + 0.02f })
+        assertEquals(Placement.PLANE_HIT, placer.place(head, listOf(450, 450, 550, 550)).placement)
+    }
+
+    @Test
+    fun placer_usesFloorHeightWhenNoPlaneIsHit() {
+        val head = Pose(Vector3(0f, 1.5f, 0f), Quaternion.fromAxisAngle(Vector3.Right, -45f))
+        val placed = ItemPlacer(camera, { emptyList() }, floorY = 0f).place(head, listOf(450, 450, 550, 550))
+        assertEquals(Placement.ESTIMATED, placed.placement)
+        assertEquals("FLOOR", placed.surface)
+        assertEquals(0f, placed.position.y, 1e-3f)
     }
 }

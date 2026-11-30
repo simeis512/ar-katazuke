@@ -9,6 +9,8 @@
     <!-- ARCore for Jetpack XR: 平面検出と頭の位置 -->
     <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
     <uses-permission android:name="android.permission.HEAD_TRACKING" />
+    <!-- 深度推定 -->
+    <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_FINE" />
 
     <!-- XR 空間 API を使うが、非XR端末へのインストールも妨げない -->
     <uses-feature android:name="android.software.xr.api.spatial" android:required="false" />
