@@ -49,6 +49,9 @@ class ItemMarkers(
 
     var listener: Listener? = null
 
+    /** listener とは別に、ポインターがラベルに乗った／離れたことを知らせる（撮影画像との結びつきを見せる） */
+    var hoverObserver: ((id: String, entered: Boolean) -> Unit)? = null
+
     /** 共有するアンカー1つ。永続化したら uuid が入る */
     private class SharedAnchor(val anchor: Anchor, val space: AnchorSpace, var uuid: UUID? = null)
 
@@ -242,8 +245,14 @@ class ItemMarkers(
         return TextView(context).apply {
             setOnHoverListener { _, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_HOVER_ENTER -> listener?.onHover(item.id, true)
-                    MotionEvent.ACTION_HOVER_EXIT -> listener?.onHover(item.id, false)
+                    MotionEvent.ACTION_HOVER_ENTER -> {
+                        listener?.onHover(item.id, true)
+                        hoverObserver?.invoke(item.id, true)
+                    }
+                    MotionEvent.ACTION_HOVER_EXIT -> {
+                        listener?.onHover(item.id, false)
+                        hoverObserver?.invoke(item.id, false)
+                    }
                 }
                 false
             }
@@ -271,7 +280,9 @@ class ItemMarkers(
             Look.DESTINATION -> "ここへ: ${item.name}"
             Look.DIMMED -> name
             else -> (if (storage) name else "${item.priority}. ${item.name}") +
-                if (item.placement == Placement.ESTIMATED) "（位置は推定）" else ""
+                (if (item.placement == Placement.ESTIMATED) "（位置は推定）" else "") +
+                // どの撮影画像で見つけたか（空間に浮かべた写真の番号）
+                "  \uD83D\uDCF7${item.keyframeId + 1}"
         }
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (look == Look.CURRENT || look == Look.DESTINATION) 26f else 22f)
         view.setTextColor(if (look == Look.CURRENT) Color.BLACK else Color.WHITE)

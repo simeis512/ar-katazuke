@@ -86,6 +86,8 @@ class RoomScanner(
         val map: RoomMap = RoomMap(),
         val log: List<String> = emptyList(),
         val saved: Boolean = false,
+        /** 撮影した画像を空間に出しているか */
+        val photosVisible: Boolean = true,
     ) {
         val running: Boolean get() = phase != Phase.IDLE
     }
@@ -98,6 +100,9 @@ class RoomScanner(
     /** AR のラベル。ステップ3のガイド（CleanupGuide）も同じラベルを使う */
     internal val markers = ItemMarkers(session) { log(it) }
     private val countdownDisplay = FloatingText.countdown(session)
+
+    /** 撮影した画像を、撮った場所に浮かべる。解析の状況もここに出す */
+    private val photos = KeyframePhotos(session).also { markers.hoverObserver = ::onLabelHover }
     private val adjuster = LabelAdjuster(session, markers, ::snapshotDepth) { id, position -> moveItem(id, position) }
 
     /** カウントダウンを始めた時刻と、そのときの頭の向き（カウントダウン中でなければ null） */
@@ -272,8 +277,9 @@ class RoomScanner(
         val map = store.load() ?: return log("保存されたマップがありません")
         enterFullSpace()
         markers.clear()
+        photos.clear()
         val restored = map.items.count { markers.restore(it) }
-        _state.value = State(map = map, keyframes = map.keyframes.size, saved = true)
+        _state.value = State(map = map, keyframes = map.keyframes.size, saved = true, photosVisible = _state.value.photosVisible)
         log("前回のマップ: ${map.items.size} 件のうち $restored 件をアンカーから復元しました")
         log("アンカー（読み込み直後）: ${markers.describeAnchors()}")
         scope.launch { syncPositionsToAnchors() }
@@ -294,14 +300,46 @@ class RoomScanner(
         mapLock.withLock {
             val map = _state.value.map
             var maxShift = 0f
+            val olds = mutableListOf<Vector3>()
+            val news = mutableListOf<Vector3>()
             val items = map.items.map { item ->
                 val now = markers.worldPosition(item.id) ?: return@map item
                 maxShift = maxOf(maxShift, Vector3.distance(now, item.position))
+                olds += item.position
+                news += now
                 item.copy(position = now)
             }
-            _state.update { it.copy(map = map.copy(items = items)) }
+            // 撮影したときの頭の姿勢と平面は、物の座標の組から求めた変換で今の空間に直す
+            val t = FrameAlign.fit(olds, news)
+            val keyframes = if (t == null) map.keyframes else map.keyframes.map { k ->
+                val q = t.rotation * k.headPose.rotation
+                k.copy(headPosition = FrameAlign.apply(t, k.headPosition), headRotation = listOf(q.x, q.y, q.z, q.w))
+            }
+            val planes = if (t == null) map.planes else map.planes.map { it.copy(center = FrameAlign.apply(t, it.center)) }
+            _state.update { it.copy(map = map.copy(items = items, keyframes = keyframes, planes = planes)) }
             log("物の座標を今の空間に合わせました（保存した座標との差 最大 %.2f m）".format(maxShift))
+            if (t != null) log("前回の空間からの変換: 移動 %.2f m".format(t.translation.length))
+            keyframes.forEach { k ->
+                val bmp = withContext(Dispatchers.IO) {
+                    runCatching { BitmapFactory.decodeFile(store.keyframeFile(k.id).path) }.getOrNull()
+                }
+                photos.show(k.id, k.headPose, bmp, "\uD83D\uDCF7${k.id + 1}  物 ${k.itemCount} 件")
+            }
         }
+    }
+
+    /** 撮影した画像を空間に出す／隠す */
+    fun setPhotosVisible(visible: Boolean) {
+        photos.visible = visible
+        _state.update { it.copy(photosVisible = visible) }
+    }
+
+    /** ラベルにポインターを合わせたら、そのラベルを見つけた写真を強調して線で結ぶ */
+    private fun onLabelHover(id: String, entered: Boolean) {
+        if (!entered) return photos.highlight(null, null, null)
+        val item = _state.value.map.items.firstOrNull { it.id == id } ?: return
+        val head = runCatching { ArDevice.getInstance(session).state.value.devicePose.translation }.getOrNull()
+        photos.highlight(item.keyframeId, markers.worldPosition(id)?.let { it + Vector3(0f, 0.05f, 0f) }, head)
     }
 
     /**
@@ -321,6 +359,7 @@ class RoomScanner(
         loop?.cancel()
         stopLoop()
         markers.clear()
+        photos.dispose()
         countdownDisplay.dispose()
         adjuster.dispose()
         scope.cancel()
@@ -388,6 +427,7 @@ class RoomScanner(
     /** 前回のラベル・アンカー・保存ファイルを消す */
     private fun clearPrevious() {
         markers.clear()
+        photos.clear()
         store.load()?.items?.mapNotNull { it.anchorUuid }?.distinct()?.forEach { uuid ->
             runCatching { Anchor.unpersist(session, UUID.fromString(uuid)) }
         }
@@ -407,11 +447,14 @@ class RoomScanner(
         val depth = snapshotDepth()
         val id = nextKeyframeId++
         // Gemini に送るのは縮小版。座標は 0〜1000 の正規化なので、縮小してもカメラモデルはそのまま使える
-        val jpeg = withContext(Dispatchers.Default) {
+        val (jpeg, small) = withContext(Dispatchers.Default) {
             val bmp = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size)
                 ?: return@withContext null
-            ImageUtil.toJpeg(ImageUtil.scaleDown(bmp))
+            val scaled = ImageUtil.scaleDown(bmp)
+            ImageUtil.toJpeg(scaled) to scaled
         } ?: return log("画像をデコードできませんでした")
+        // 撮った場所に写真を出し、解析が終わるまで状況を出しておく（カウントダウンのあとも何をしているか分かるように）
+        photos.show(id, head, small, "\uD83D\uDCF7${id + 1}  Gemini に送っています…")
         val file = store.keyframeFile(id)
         withContext(Dispatchers.IO) {
             file.writeBytes(jpeg)
@@ -442,7 +485,14 @@ class RoomScanner(
     }
 
     private suspend fun analyze(shot: Shot) {
-        val detected = gemini().detectItems(shot.jpeg)
+        val photoId = shot.keyframe.id
+        photos.setCaption(photoId, "\uD83D\uDCF7${photoId + 1}  Gemini で解析中…")
+        val detected = try {
+            gemini().detectItems(shot.jpeg)
+        } catch (e: Exception) {
+            photos.setCaption(photoId, "\uD83D\uDCF7${photoId + 1}  解析に失敗しました")
+            throw e
+        }
         val placer = ItemPlacer(
             camera = shot.camera,
             hitTest = ::surfaceHits,
@@ -478,6 +528,7 @@ class RoomScanner(
             _state.update { it.copy(map = map) }
         }
         val storage = detected.count { it.isStorage }
+        photos.setCaption(photoId, "\uD83D\uDCF7${photoId + 1}  物 ${detected.size - storage} 件・置き場所 $storage 件")
         log("${shot.keyframe.id + 1} 枚目: ${detected.size - storage} 件と置き場所 $storage 件を検出（新規 $added 件）")
     }
 

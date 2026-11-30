@@ -104,6 +104,11 @@ fun ScanScreen(modifier: Modifier = Modifier) {
                 }
             }
         }
+        if (state.keyframes > 0) {
+            OutlinedButton(onClick = { scanner.setPhotosVisible(!state.photosVisible) }) {
+                Text(if (state.photosVisible) "撮影した画像を隠す" else "撮影した画像を空間に出す")
+            }
+        }
         if (state.phase == RoomScanner.Phase.MAPPING) {
             Text(
                 "部屋をひととおり見回して、下の深度の画像が部屋の形に合ってきたら「撮影を始める」を押してください" +

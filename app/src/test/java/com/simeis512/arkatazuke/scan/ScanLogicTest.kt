@@ -332,4 +332,18 @@ class ScanLogicTest {
         policy.update(200, Quaternion.fromAxisAngle(Vector3.Up, 10f) * Vector3.Forward)
         assertTrue(policy.isStill)
     }
+
+    @Test
+    fun frameAlign_recoversYawAndShift() {
+        val turn = Quaternion.fromAxisAngle(Vector3.Up, 30f)
+        val shift = Vector3(1f, -0.2f, 2f)
+        val old = listOf(Vector3(0f, 0f, -1f), Vector3(1f, 0.5f, -2f), Vector3(-1f, 0f, -1.5f))
+        val new = old.map { turn * it + shift }
+        val t = FrameAlign.fit(old, new)!!
+        old.zip(new).forEach { (o, n) -> assertVec(n, FrameAlign.apply(t, o)) }
+        // 1組だけなら平行移動だけ
+        val one = FrameAlign.fit(listOf(old[0]), listOf(new[0]))!!
+        assertVec(new[0], FrameAlign.apply(one, old[0]))
+        assertEquals(null, FrameAlign.fit(emptyList(), emptyList()))
+    }
 }

@@ -1,6 +1,7 @@
 package com.simeis512.arkatazuke.scan
 
 import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 
 /**
@@ -73,7 +74,14 @@ data class Keyframe(
     /** 頭の向き（四元数 x, y, z, w） */
     val headRotation: List<Float>,
     val itemCount: Int = 0,
-)
+) {
+    /** 撮ったときの頭の姿勢（ARCore の空間） */
+    val headPose: Pose
+        get() = Pose(
+            headPosition,
+            headRotation.takeIf { it.size == 4 }?.let { Quaternion(it[0], it[1], it[2], it[3]) } ?: Quaternion.Identity,
+        )
+}
 
 data class PlaneSummary(
     val label: String,

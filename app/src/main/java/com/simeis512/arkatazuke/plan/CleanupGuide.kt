@@ -75,6 +75,7 @@ class CleanupGuide(
     private val doneButton = FloatingText(session, 0.17f, 0.06f, 22f, Color.argb(235, 30, 150, 70))
     private val lines = mutableListOf<RayLine>()
     private var loop: Job? = null
+    private var photosWereVisible = false
 
     /** ガイド中のラベルへの操作。今の物のラベルをタップしたら「できた」 */
     private val labelTaps = object : ItemMarkers.Listener {
@@ -136,6 +137,9 @@ class CleanupGuide(
         applyLooks()
         // ガイド中はラベルを直さない（ゴーストを出さない）。今の物のラベルのタップで「できた」にする
         scanner.setLabelEditing(false, labelTaps)
+        // 片付け中は撮影した画像を出さない（視界がうるさくなる）。止めたら元に戻す
+        photosWereVisible = scanner.state.value.photosVisible
+        scanner.setPhotosVisible(false)
         if (loop == null) loop = scope.launch { guideLoop() }
         if (current == null) finish()
     }
@@ -146,6 +150,7 @@ class CleanupGuide(
         hideOverlays()
         markers.resetLooks()
         scanner.setLabelEditing(true)
+        if (photosWereVisible) scanner.setPhotosVisible(true)
         _state.update { it.copy(guiding = false) }
     }
 
