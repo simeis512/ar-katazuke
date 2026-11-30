@@ -10,6 +10,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
@@ -28,8 +30,11 @@ import kotlin.coroutines.resumeWithException
 object CameraCapture {
     private const val TAG = "CameraCapture"
 
-    /** 自動露出が落ち着くまで捨てるフレーム数（仮の値。実機の様子を見て調整） */
-    private const val WARMUP_FRAMES = 10
+    /** 最低限捨てるフレーム数（仮の値。実機の様子を見て調整） */
+    private const val MIN_WARMUP_FRAMES = 5
+
+    /** 自動露出が収束しなくても、これだけ待ったら撮る（仮の値。30fps で約3秒） */
+    private const val MAX_WARMUP_FRAMES = 90
 
     class Result(val bitmap: Bitmap, val report: String)
 
@@ -57,6 +62,10 @@ object CameraCapture {
         val handler = Handler(thread.looper)
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2)
         var device: CameraDevice? = null
+        // 下の2つと frames は、どれも handler のスレッドだけで読み書きする
+        var aeConverged = false
+        var exposure = "露出情報なし"
+        var frames = 0
         try {
             val started = System.currentTimeMillis()
             device = openCamera(manager, id, handler)
@@ -67,7 +76,9 @@ object CameraCapture {
                     reader.setOnImageAvailableListener({ r ->
                         val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                         count++
-                        if (count >= WARMUP_FRAMES && cont.isActive) {
+                        val ready = count >= MIN_WARMUP_FRAMES && (aeConverged || count >= MAX_WARMUP_FRAMES)
+                        if (ready && cont.isActive) {
+                            frames = count
                             val buf = img.planes[0].buffer
                             val data = ByteArray(buf.remaining()).also { buf.get(it) }
                             img.close()
@@ -79,7 +90,21 @@ object CameraCapture {
                     val req = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                         addTarget(reader.surface)
                     }.build()
-                    session.setRepeatingRequest(req, null, handler)
+                    session.setRepeatingRequest(req, object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureCompleted(
+                            session: CameraCaptureSession,
+                            request: CaptureRequest,
+                            result: TotalCaptureResult,
+                        ) {
+                            val ae = result.get(CaptureResult.CONTROL_AE_STATE)
+                            aeConverged = ae == null ||
+                                ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                                ae == CaptureResult.CONTROL_AE_STATE_LOCKED ||
+                                ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+                            exposure = "AE=$ae ISO=${result.get(CaptureResult.SENSOR_SENSITIVITY)} " +
+                                "露光=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.div(1000)}µs"
+                        }
+                    }, handler)
                 }
             }
             session.stopRepeating()
@@ -90,7 +115,8 @@ object CameraCapture {
                 ?: error("JPEG をデコードできませんでした（${bytes.size} バイト）")
             val luma = meanLuma(bmp)
             val report = "ID $id から ${bmp.width}x${bmp.height} を取得（${bytes.size / 1024} KB, " +
-                "${elapsed} ms, 平均輝度 ${"%.1f".format(luma)}/255）\n保存先: ${file.absolutePath}"
+                "${elapsed} ms, ${frames}フレーム目, 平均輝度 ${"%.1f".format(luma)}/255）
+$exposure\n保存先: ${file.absolutePath}"
             Log.i(TAG, report)
             return Result(bmp, report)
         } catch (e: Throwable) {
