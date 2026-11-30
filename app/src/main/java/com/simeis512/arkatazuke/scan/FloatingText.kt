@@ -23,6 +23,7 @@ class FloatingText(
     private val heightM: Float,
     private val textSp: Float,
     private val background: Int,
+    private val textColor: Int = Color.WHITE,
 ) {
     /** タップされたとき（null なら何もしない） */
     var onClick: (() -> Unit)? = null
@@ -38,7 +39,8 @@ class FloatingText(
             val v = TextView(session.context).apply {
                 setOnClickListener { onClick?.invoke() }
                 gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
+                setTextColor(textColor)
+                setShadowLayer(6f, 0f, 0f, Color.BLACK)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
                 background = GradientDrawable().apply {
                     cornerRadius = 32f

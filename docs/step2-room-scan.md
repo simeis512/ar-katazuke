@@ -40,7 +40,7 @@
 
 数値の多くは仮の値（コード中に provisional と書いてある）。実機の結果を見て調整する。
 
-## マップの形式（`room_map.json`、version 1）
+## マップの形式（`room_map.json`、version 1。ステップ3で version 2 にして `kind` を足した）
 
 保存先はアプリ専用領域の `files/scan/`。撮影画像も同じ場所に `keyframe_<id>.jpg` として置く。
 座標は ARCore の空間（メートル、y が上）。アプリを開き直すと原点が変わることがあるので、

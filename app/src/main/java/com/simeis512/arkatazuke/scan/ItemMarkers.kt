@@ -52,10 +52,31 @@ class ItemMarkers(
     /** 共有するアンカー1つ。永続化したら uuid が入る */
     private class SharedAnchor(val anchor: Anchor, val space: AnchorSpace, var uuid: UUID? = null)
 
-    private class Marker(val anchor: SharedAnchor, val panel: PanelEntity)
+    private class Marker(val anchor: SharedAnchor, val panel: PanelEntity, val view: TextView, val item: MappedItem)
+
+    /** ラベルの見た目。ステップ3のガイドで、今の物・行き先・あとの物を見分けられるようにする */
+    enum class Look {
+        /** スキャン中の見た目（優先度の色） */
+        NORMAL,
+
+        /** 今片付ける物（大きく黄色） */
+        CURRENT,
+
+        /** 今の物の行き先（緑） */
+        DESTINATION,
+
+        /** あとで片付ける物（薄く） */
+        DIMMED,
+
+        /** 片付け終わった物（出さない） */
+        HIDDEN,
+    }
 
     private val anchors = mutableListOf<SharedAnchor>()
     private val markers = mutableMapOf<String, Marker>()
+
+    /** 物ごとの見た目と、ラベルに添える一言。ラベルを出し直しても保つ */
+    private val looks = mutableMapOf<String, Pair<Look, String?>>()
 
     val anchorCount: Int get() = anchors.size
 
@@ -124,7 +145,20 @@ class ItemMarkers(
         markers.remove(id)?.panel?.parent = null
     }
 
+    /** ラベルの見た目を変える。note は今の物に添える一言（行き先など） */
+    fun setLook(id: String, look: Look, note: String? = null) {
+        looks[id] = look to note
+        markers[id]?.let { applyLook(it, look, note) }
+    }
+
+    /** すべてのラベルをスキャン中の見た目に戻す */
+    fun resetLooks() {
+        looks.clear()
+        markers.values.forEach { applyLook(it, Look.NORMAL, null) }
+    }
+
     fun clear() {
+        looks.clear()
         markers.values.forEach { it.panel.parent = null }
         markers.clear()
         anchors.forEach {
@@ -153,16 +187,19 @@ class ItemMarkers(
 
     private fun attachPanel(item: MappedItem, shared: SharedAnchor, local: Pose) {
         runCatching {
+            val view = labelView(item)
             val panel = PanelEntity.create(
                 session = session,
-                view = labelView(item),
+                view = view,
                 dimensions = FloatSize2d(LABEL_WIDTH_M, LABEL_HEIGHT_M),
                 name = "marker-${item.id}",
                 pose = Pose(local.translation + LABEL_LIFT, local.rotation),
                 parent = shared.space,
             )
-            markers[item.id] = Marker(shared, panel)
+            val marker = Marker(shared, panel, view, item)
+            markers[item.id] = marker
             enableInteraction(item.id, panel)
+            looks[item.id]?.let { (look, note) -> applyLook(marker, look, note) }
         }.onFailure { onError("「${item.name}」のラベルを出せません: $it") }
     }
 
@@ -198,20 +235,46 @@ class ItemMarkers(
                 false
             }
             setOnClickListener { listener?.onTap(item.id) }
-            text = "${item.priority}. ${item.name}" + if (item.placement == Placement.ESTIMATED) "（位置は推定）" else ""
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = 24f
-                setColor(
-                    when (item.priority) {
-                        1 -> Color.argb(230, 200, 40, 40)
-                        2 -> Color.argb(230, 200, 120, 20)
-                        else -> Color.argb(230, 40, 110, 200)
-                    }
-                )
-            }
+            style(this, item, Look.NORMAL, null)
+        }
+    }
+
+    private fun applyLook(m: Marker, look: Look, note: String?) {
+        m.panel.setEnabled(look != Look.HIDDEN)
+        val size = if (look == Look.CURRENT && note != null) FloatSize2d(LABEL_WIDTH_M * 1.4f, LABEL_HEIGHT_M * 2.2f)
+        else if (look == Look.CURRENT || look == Look.DESTINATION) FloatSize2d(LABEL_WIDTH_M * 1.4f, LABEL_HEIGHT_M * 1.4f)
+        else FloatSize2d(LABEL_WIDTH_M, LABEL_HEIGHT_M)
+        runCatching { m.panel.size = size }
+        style(m.view, m.item, look, note)
+    }
+
+    private fun style(view: TextView, item: MappedItem, look: Look, note: String?) {
+        val storage = item.kind == ItemKind.STORAGE
+        val name = if (storage) "置き場: ${item.name}" else item.name
+        view.text = when (look) {
+            Look.CURRENT -> "▶ ${item.name}" + (note?.let { "\n$it" } ?: "")
+            Look.DESTINATION -> "ここへ: ${item.name}"
+            Look.DIMMED -> name
+            else -> (if (storage) name else "${item.priority}. ${item.name}") +
+                if (item.placement == Placement.ESTIMATED) "（位置は推定）" else ""
+        }
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (look == Look.CURRENT || look == Look.DESTINATION) 26f else 22f)
+        view.setTextColor(if (look == Look.CURRENT) Color.BLACK else Color.WHITE)
+        view.background = GradientDrawable().apply {
+            cornerRadius = 24f
+            setColor(
+                when {
+                    look == Look.CURRENT -> Color.argb(240, 255, 214, 0)
+                    look == Look.DESTINATION -> Color.argb(240, 30, 160, 70)
+                    look == Look.DIMMED -> Color.argb(110, 70, 70, 70)
+                    storage -> Color.argb(200, 30, 130, 70)
+                    item.priority == 1 -> Color.argb(230, 200, 40, 40)
+                    item.priority == 2 -> Color.argb(230, 200, 120, 20)
+                    else -> Color.argb(230, 40, 110, 200)
+                }
+            )
         }
     }
 

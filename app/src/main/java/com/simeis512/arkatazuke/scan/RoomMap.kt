@@ -39,7 +39,17 @@ data class MappedItem(
     val seenCount: Int = 1,
     /** 見つかった撮影画像の ID。同じ画像の中の物どうしはまとめない */
     val seenKeyframes: List<Int> = listOf(keyframeId),
+    /** 片付ける物か、片付け先（収納・置き場所）か */
+    val kind: ItemKind = ItemKind.CLUTTER,
 )
+
+enum class ItemKind {
+    /** 片付けが必要な物 */
+    CLUTTER,
+
+    /** 片付け先になる収納や置き場所（洗濯かご、ゴミ箱、本棚など）。ステップ3のプランで行き先に使う */
+    STORAGE,
+}
 
 enum class Placement {
     /** 平面へのヒットテストで決めた */
@@ -142,6 +152,7 @@ object RoomMapMerger {
     /** 別の撮影画像で見つかった、同じ物らしいか */
     fun isSame(a: MappedItem, b: MappedItem): Boolean {
         if (b.keyframeId in a.seenKeyframes) return false
+        if (a.kind != b.kind) return false
         val d = Vector3.distance(a.position, b.position)
         return (d <= SAME_ITEM_RADIUS_M && normalize(a.name) == normalize(b.name)) ||
             (d <= SAME_CATEGORY_RADIUS_M && a.category == b.category)

@@ -59,13 +59,14 @@ import com.simeis512.arkatazuke.device.ArProbe
 import com.simeis512.arkatazuke.device.CameraProbe
 import com.simeis512.arkatazuke.gemini.ClutterAnalysis
 import com.simeis512.arkatazuke.gemini.GeminiClient
+import com.simeis512.arkatazuke.plan.CleanupGuide
 import com.simeis512.arkatazuke.scan.RoomScanner
 import com.simeis512.arkatazuke.settings.SettingsStore
 import kotlinx.coroutines.launch
 
 /**
  * アプリの画面。XR 環境では空間パネル1枚に、通常の Android では全画面に表示する。
- * 上のタブで「部屋スキャン」（ステップ2）と「接続テスト」（ステップ1と実機確認）を切り替える。
+ * 上のタブで「部屋スキャン」（ステップ2）、「片付けプラン」（ステップ3）、「接続テスト」（ステップ1と実機確認）を切り替える。
  */
 @Composable
 fun KatazukeApp() {
@@ -79,38 +80,51 @@ fun KatazukeApp() {
             RoomScanner(context, s) { GeminiClient(store.apiKey, store.model) }
         }
     }
-    DisposableEffect(scanner) { onDispose { scanner?.close() } }
-    CompositionLocalProvider(LocalRoomScanner provides scanner) {
-        AppLayout()
+    val guide = remember(scanner) {
+        if (session == null || scanner == null) null else {
+            val store = SettingsStore(context)
+            CleanupGuide(context, session, scanner) { GeminiClient(store.apiKey, store.model) }
+        }
+    }
+    DisposableEffect(scanner, guide) {
+        onDispose {
+            guide?.close()
+            scanner?.close()
+        }
+    }
+    // タブもここで持つ。フル空間に切り替えると画面の作りが入れ替わり、中で持つと最初のタブに戻ってしまうため
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    CompositionLocalProvider(LocalRoomScanner provides scanner, LocalCleanupGuide provides guide) {
+        AppLayout(tab) { tab = it }
     }
 }
 
 @Composable
-private fun AppLayout() {
+private fun AppLayout(tab: Int, onTab: (Int) -> Unit) {
     if (LocalSpatialCapabilities.current.isSpatialUiEnabled) {
         Subspace {
             SpatialPanel(
                 SubspaceModifier.width(900.dp).height(1100.dp).movable().resizable()
             ) {
-                Surface { TabbedScreens(Modifier.fillMaxSize().padding(24.dp)) }
+                Surface { TabbedScreens(tab, onTab, Modifier.fillMaxSize().padding(24.dp)) }
             }
         }
     } else {
-        Surface { TabbedScreens(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) }
+        Surface { TabbedScreens(tab, onTab, Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) }
     }
 }
 
 @Composable
-private fun TabbedScreens(modifier: Modifier = Modifier) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+private fun TabbedScreens(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PrimaryTabRow(selectedTabIndex = tab) {
-            listOf("部屋スキャン", "接続テスト").forEachIndexed { i, title ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
+            listOf("部屋スキャン", "片付けプラン", "接続テスト").forEachIndexed { i, title ->
+                Tab(selected = tab == i, onClick = { onTab(i) }, text = { Text(title) })
             }
         }
         when (tab) {
             0 -> ScanScreen(Modifier.fillMaxSize())
+            1 -> PlanScreen(Modifier.fillMaxSize())
             else -> MainScreen(Modifier.fillMaxSize())
         }
     }

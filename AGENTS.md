@@ -27,6 +27,7 @@ Gemini が片付けプランを作り、AR で片付けをガイドするアプ�
 - `settings/` APIキー・モデル名の保存
 - `device/` カメラ（Camera2）と実機能力の確認用ユーティリティ
 - `scan/` 部屋スキャン（ステップ2）。仕組みとマップ形式は `docs/step2-room-scan.md`
+- `plan/` 片付けプランと AR ガイド（ステップ3）。仕組みは `docs/step3-plan-guide.md`
 
 ## 約束ごと
 - UI 文言・コメントは日本語

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.simeis512.arkatazuke.scan.DepthAdjust
+import com.simeis512.arkatazuke.scan.ItemKind
 import com.simeis512.arkatazuke.scan.Placement
 import com.simeis512.arkatazuke.scan.RoomScanner
 import com.simeis512.arkatazuke.settings.SettingsStore
@@ -126,17 +127,22 @@ fun ScanScreen(modifier: Modifier = Modifier) {
                 if (state.analyzing > 0) append(" ・ 解析中 ${state.analyzing} 枚")
                 state.confidence?.let { append(" ・ 深度の確かさ ${(it * 100).toInt()}%") }
                 state.countdown?.let { append(" ・ 撮影まで $it") }
-                append(" ・ 見つけた物 ${state.map.items.size} 件")
+                append(" ・ 見つけた物 ${state.map.items.count { it.kind == ItemKind.CLUTTER }} 件")
+                state.map.items.count { it.kind == ItemKind.STORAGE }.takeIf { it > 0 }?.let { append(" ・ 置き場所 $it 件") }
                 if (state.saved) append(" ・ 保存済み")
             },
             style = MaterialTheme.typography.titleSmall,
         )
 
-        state.map.items.sortedBy { it.priority }.forEach { item ->
+        state.map.items.sortedWith(compareBy({ it.kind }, { it.priority })).forEach { item ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("優先度${item.priority}  ${item.name}（${item.category}）", style = MaterialTheme.typography.titleSmall)
-                    Text("どうする: ${item.suggestedAction}", style = MaterialTheme.typography.bodySmall)
+                    if (item.kind == ItemKind.STORAGE) {
+                        Text("置き場所  ${item.name}", style = MaterialTheme.typography.titleSmall)
+                    } else {
+                        Text("優先度${item.priority}  ${item.name}（${item.category}）", style = MaterialTheme.typography.titleSmall)
+                        Text("どうする: ${item.suggestedAction}", style = MaterialTheme.typography.bodySmall)
+                    }
                     val p = item.position
                     Text(
                         "位置 (%.2f, %.2f, %.2f) m ・ %s ・ %d 枚で検出%s".format(

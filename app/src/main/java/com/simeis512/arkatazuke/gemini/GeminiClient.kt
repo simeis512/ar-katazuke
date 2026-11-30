@@ -28,6 +28,19 @@ class GeminiClient(
     suspend fun detectItems(jpeg: ByteArray): List<DetectedItem> =
         DetectionSchema.parse(generateContent(imageRequest(DetectionSchema.prompt, jpeg, DetectionSchema.responseSchema)))
 
+    /** 部屋マップの一覧（文字）から、順番つきの片付けプランを受け取る */
+    suspend fun makePlan(prompt: String): PlanDraft =
+        PlanSchema.parse(generateContent(textRequest(prompt, PlanSchema.responseSchema)))
+
+    private fun textRequest(prompt: String, schema: JSONObject): JSONObject =
+        JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            .put(
+                "generationConfig", JSONObject()
+                    .put("responseMimeType", "application/json")
+                    .put("responseSchema", schema)
+            )
+
     private fun imageRequest(prompt: String, jpeg: ByteArray, schema: JSONObject): JSONObject =
         JSONObject()
             .put(

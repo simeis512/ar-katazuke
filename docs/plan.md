@@ -15,3 +15,4 @@
 
 ## 進み具合
 - ステップ2: 詳細は [step2-room-scan.md](step2-room-scan.md)
+- ステップ3: 詳細は [step3-plan-guide.md](step3-plan-guide.md)

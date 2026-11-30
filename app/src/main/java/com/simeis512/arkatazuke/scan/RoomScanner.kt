@@ -95,7 +95,8 @@ class RoomScanner(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val store = RoomMapStore(context)
-    private val markers = ItemMarkers(session) { log(it) }
+    /** AR のラベル。ステップ3のガイド（CleanupGuide）も同じラベルを使う */
+    internal val markers = ItemMarkers(session) { log(it) }
     private val countdownDisplay = FloatingText.countdown(session)
     private val adjuster = LabelAdjuster(session, markers, ::snapshotDepth) { id, position -> moveItem(id, position) }
 
@@ -289,7 +290,7 @@ class RoomScanner(
      * AR のラベル（アプリのパネルの外に置く 3D コンテンツ）はホーム空間では表示されないので、フル空間に切り替える。
      * 2026-11-30 の実機スキャンで、ホーム空間のままではラベルが出なかった。
      */
-    private fun enterFullSpace() {
+    internal fun enterFullSpace() {
         val scene = session.scene
         if (!watchingCapabilities) {
             watchingCapabilities = true
@@ -425,16 +426,19 @@ class RoomScanner(
                     surface = placed.surface,
                     keyframeId = shot.keyframe.id,
                     box2d = d.box2d,
+                    kind = if (d.isStorage) ItemKind.STORAGE else ItemKind.CLUTTER,
                 )
                 val (items, changed) = RoomMapMerger.add(map.items, found)
                 if (changed.seenCount == 1) added++
                 map = map.copy(items = items)
                 markers.show(changed, shot.head.translation)
             }
-            map = map.copy(keyframes = map.keyframes.map { if (it.id == shot.keyframe.id) it.copy(itemCount = detected.size) else it })
+            val clutter = detected.count { !it.isStorage }
+            map = map.copy(keyframes = map.keyframes.map { if (it.id == shot.keyframe.id) it.copy(itemCount = clutter) else it })
             _state.update { it.copy(map = map) }
         }
-        log("${shot.keyframe.id + 1} 枚目: ${detected.size} 件を検出（新規 $added 件）")
+        val storage = detected.count { it.isStorage }
+        log("${shot.keyframe.id + 1} 枚目: ${detected.size - storage} 件と置き場所 $storage 件を検出（新規 $added 件）")
     }
 
     /** 床の高さ。見つかっている床の平面のうち一番低いもの */

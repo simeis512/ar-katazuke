@@ -14,7 +14,11 @@ import androidx.xr.scenecore.scene
  * 2点を結ぶ細い線を空間に出す。ゴーストを探した方向や、ラベルを奥行き方向に動かす線を見せる。
  * 細長いパネルを、線の向きに沿わせ、面を頭の方へ向けて置く。
  */
-class RayLine(private val session: Session) {
+class RayLine(
+    private val session: Session,
+    private val color: Int = Color.argb(200, 80, 220, 255),
+    private val widthM: Float = WIDTH_M,
+) {
     private var panel: PanelEntity? = null
 
     /** from から to へ線を出す（どちらも ARCore の空間）。head は面を向ける先 */
@@ -24,10 +28,10 @@ class RayLine(private val session: Session) {
         val scene = session.scene
         val inActivity = scene.perceptionSpace.transformPoseTo(pose, scene.activitySpace)
         val p = panel ?: runCatching {
-            val v = View(session.context).apply { setBackgroundColor(Color.argb(200, 80, 220, 255)) }
-            PanelEntity.create(session, v, FloatSize2d(WIDTH_M, length), "ray", inActivity, scene.activitySpace)
+            val v = View(session.context).apply { setBackgroundColor(color) }
+            PanelEntity.create(session, v, FloatSize2d(widthM, length), "ray", inActivity, scene.activitySpace)
         }.getOrNull()?.also { panel = it } ?: return
-        p.size = FloatSize2d(WIDTH_M, length)
+        p.size = FloatSize2d(widthM, length)
         p.setPose(inActivity)
         p.setEnabled(true)
     }
