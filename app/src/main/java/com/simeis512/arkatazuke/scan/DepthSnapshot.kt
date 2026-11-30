@@ -24,6 +24,8 @@ class DepthSnapshot(
     val angleRight: Float,
     val angleUp: Float,
     val angleDown: Float,
+    /** 画素ごとの信頼度 0〜255（なければ null。そのときは全部使う） */
+    val confidence: ByteArray? = null,
     /**
      * provisional: マップの0行目が上端か。AURA で未確認なので、実機のスキャン結果
      * （床に置いた物で平面ヒットと比べる）を見て確かめる。
@@ -47,8 +49,10 @@ class DepthSnapshot(
         if (u !in 0f..1f || vFromTop !in 0f..1f) return null
         val col = (u * (width - 1)).toInt()
         val row = ((if (firstRowIsTop) vFromTop else 1f - vFromTop) * (height - 1)).toInt()
-        val d = depth[row * width + col]
+        val i = row * width + col
+        val d = depth[i]
         if (d <= 0f || d.isNaN()) return null
+        if (confidence != null && (confidence[i].toInt() and 0xff) < DepthConfidence.MIN_CONFIDENCE) return null
         return z to d
     }
 

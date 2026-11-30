@@ -24,6 +24,13 @@ class KeyframePolicy(
 
     val count: Int get() = taken.size
 
+    /** 直近の頭の角速度（度/秒） */
+    var lastSpeedDegPerSec: Float = 0f
+        private set
+
+    /** 頭が止まっているとみなせるか（直近の角速度で判断） */
+    val isStill: Boolean get() = lastSpeedDegPerSec <= maxStillSpeedDegPerSec
+
     /** 頭の正面方向 forward（長さ1）を時刻 nowMs に観測した。撮るべきなら true */
     fun update(nowMs: Long, forward: Vector3): Boolean {
         val prev = lastForward
@@ -35,6 +42,7 @@ class KeyframePolicy(
             return false
         }
         val speed = Vector3.angleBetween(prev, forward) / (dt / 1000f)
+        lastSpeedDegPerSec = speed
         if (speed > maxStillSpeedDegPerSec) {
             stillSinceMs = null
             return false

@@ -123,6 +123,8 @@ fun ScanScreen(modifier: Modifier = Modifier) {
                 append(if (state.trackingOk) "追跡中" else "追跡待ち")
                 append(" ・ 平面 ${state.planes} 枚 ・ 撮影 ${state.keyframes} 枚")
                 if (state.analyzing > 0) append(" ・ 解析中 ${state.analyzing} 枚")
+                state.confidence?.let { append(" ・ 深度の確かさ ${(it * 100).toInt()}%") }
+                state.countdown?.let { append(" ・ 撮影まで $it") }
                 append(" ・ 見つけた物 ${state.map.items.size} 件")
                 if (state.saved) append(" ・ 保存済み")
             },

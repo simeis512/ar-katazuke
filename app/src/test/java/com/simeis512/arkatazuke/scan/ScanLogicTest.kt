@@ -206,4 +206,39 @@ class ScanLogicTest {
         assertEquals("FLOOR", placed.surface)
         assertEquals(0f, placed.position.y, 1e-3f)
     }
+
+    @Test
+    fun depthRaycast_skipsLowConfidencePixels() {
+        val base = wall(2f)
+        val unsure = DepthSnapshot(
+            base.width, base.height, base.depth, base.viewPose,
+            base.angleLeft, base.angleRight, base.angleUp, base.angleDown,
+            confidence = ByteArray(32 * 32) { 10 },
+        )
+        assertEquals(null, unsure.raycast(Ray(Vector3.Zero, Vector3.Forward)))
+    }
+
+    @Test
+    fun confidentFraction_looksAtTheCenter() {
+        // 中央 60% だけ確か（255）、周りは 0 → 中央部の割合は 1
+        val w = 100
+        val h = 100
+        val conf = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 20 until 80 && y in 20 until 80) 255 else 0
+        }
+        assertEquals(1f, DepthConfidence.confidentFraction(w, h) { conf[it] }, 1e-6f)
+        assertEquals(0f, DepthConfidence.confidentFraction(w, h) { 0 }, 1e-6f)
+    }
+
+    @Test
+    fun keyframePolicy_reportsStillness() {
+        val policy = KeyframePolicy(maxStillSpeedDegPerSec = 12f)
+        policy.update(0, Vector3.Forward)
+        policy.update(100, Quaternion.fromAxisAngle(Vector3.Up, 10f) * Vector3.Forward)
+        assertFalse(policy.isStill)
+        policy.update(200, Quaternion.fromAxisAngle(Vector3.Up, 10f) * Vector3.Forward)
+        assertTrue(policy.isStill)
+    }
 }

@@ -74,6 +74,10 @@ class RoomScanner(
         val phase: Phase = Phase.IDLE,
         val floorFound: Boolean = false,
         val depthPreview: Bitmap? = null,
+        /** 見ている方向の深度のうち、確かな画素の割合（0〜1、分からなければ null） */
+        val confidence: Float? = null,
+        /** 撮影までの残り秒数（カウントダウン中だけ） */
+        val countdown: Int? = null,
         val keyframes: Int = 0,
         val analyzing: Int = 0,
         val trackingOk: Boolean = false,
@@ -91,6 +95,10 @@ class RoomScanner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val store = RoomMapStore(context)
     private val markers = ItemMarkers(session) { log(it) }
+    private val countdownDisplay = CountdownDisplay(session)
+
+    /** カウントダウンを始めた時刻と、そのときの頭の向き（カウントダウン中でなければ null） */
+    private var countdownStart: Pair<Long, Vector3>? = null
     private val mapLock = Mutex()
     private var policy = KeyframePolicy()
     private var loop: Job? = null
@@ -99,6 +107,7 @@ class RoomScanner(
     private var captureRequested = false
     private var watchingCapabilities = false
     private var depthEnabled = false
+    private var loggedConfidence = false
 
     private class Shot(val keyframe: Keyframe, val head: Pose, val jpeg: ByteArray, val camera: CameraModel, val depth: DepthSnapshot?)
 
@@ -139,24 +148,80 @@ class RoomScanner(
                     depthPreview()?.let { bmp -> _state.update { it.copy(depthPreview = bmp) } }
                 }
                 if (tracking && _state.value.phase == Phase.CAPTURING) {
-                    val forward = d.devicePose.rotation * Vector3.Forward
-                    val auto = policy.update(System.currentTimeMillis(), forward)
-                    if ((auto || captureRequested) && policy.count < policy.maxKeyframes) {
-                        captureRequested = false
-                        capture(device)
-                        policy.markTaken(forward)
-                    }
+                    stepCapturing(now, device, d.devicePose)
                 }
                 delay(POLL_MS)
             }
         }
     }
 
+    /**
+     * 撮影段階の1ステップ。頭が止まって新しい方向を向き、深度が十分に確かならカウントダウンを始め、
+     * 目の前に残り秒数を出す。途中で頭が動いたらやめる。0 になったら撮る。
+     */
+    private suspend fun stepCapturing(now: Long, device: ArDevice, head: Pose) {
+        val forward = head.rotation * Vector3.Forward
+        val ready = policy.update(now, forward)
+        val confidence = currentConfidence()
+        _state.update { it.copy(confidence = confidence) }
+        if (captureRequested) {
+            captureRequested = false
+            cancelCountdown()
+            capture(device)
+            policy.markTaken(forward)
+            return
+        }
+        val start = countdownStart
+        if (start == null) {
+            val confident = confidence == null || confidence >= DepthConfidence.READY_FRACTION
+            if (ready && confident && policy.count < policy.maxKeyframes) {
+                countdownStart = now to forward
+                countdownDisplay.show(head, secondsText(COUNTDOWN_MS))
+                _state.update { it.copy(countdown = seconds(COUNTDOWN_MS)) }
+            }
+            return
+        }
+        val moved = !policy.isStill || Vector3.angleBetween(start.second, forward) > COUNTDOWN_MAX_DRIFT_DEG
+        if (moved) {
+            cancelCountdown()
+            return
+        }
+        val remaining = COUNTDOWN_MS - (now - start.first)
+        if (remaining > 0) {
+            countdownDisplay.update(secondsText(remaining))
+            _state.update { it.copy(countdown = seconds(remaining)) }
+            return
+        }
+        countdownDisplay.update("撮影中…")
+        capture(device)
+        policy.markTaken(forward)
+        cancelCountdown()
+    }
+
+    private fun cancelCountdown() {
+        countdownStart = null
+        countdownDisplay.hide()
+        _state.update { it.copy(countdown = null) }
+    }
+
+    private fun seconds(ms: Long) = ((ms + 999) / 1000).toInt()
+    private fun secondsText(ms: Long) = "${seconds(ms)}"
+
+    /** 今の深度の中央部の信頼度（確かな画素の割合）。信頼度が取れなければ null */
+    private fun currentConfidence(): Float? {
+        if (!depthEnabled) return null
+        return runCatching {
+            val st = Depth.left(session).state.value
+            val conf = st.smoothConfidenceMap ?: st.rawConfidenceMap ?: return null
+            DepthConfidence.confidentFraction(st.width, st.height, conf.duplicate().apply { rewind() })
+        }.getOrNull()
+    }
+
     /** 見回しを終えて撮影を始める */
     fun startCapturing() {
         if (_state.value.phase != Phase.MAPPING) return
         _state.update { it.copy(phase = Phase.CAPTURING, depthPreview = null) }
-        log("撮影を開始。散らかったところへ顔を向けて1秒ほど止めてください")
+        log("撮影を開始。散らかったところへ顔を向けて止めると、目の前にカウントダウンが出て撮影します")
     }
 
     /** 今の深度マップの画像（深度が使えなければ null） */
@@ -165,7 +230,12 @@ class RoomScanner(
         return runCatching {
             val st = Depth.left(session).state.value
             val buf = st.smoothDepthMap ?: st.rawDepthMap ?: return null
-            DepthImage.toBitmap(st.width, st.height, buf.duplicate().apply { rewind() })
+            val conf = (st.smoothConfidenceMap ?: st.rawConfidenceMap)?.duplicate()?.apply { rewind() }
+            if (!loggedConfidence && conf != null) {
+                loggedConfidence = true
+                log("深度の信頼度: ${DepthConfidence.summary(st.width, st.height, conf)}")
+            }
+            DepthImage.toBitmap(st.width, st.height, buf.duplicate().apply { rewind() }, conf)
         }.getOrNull()
     }
 
@@ -188,6 +258,7 @@ class RoomScanner(
     }
 
     private fun stopLoop() {
+        cancelCountdown()
         loop = null
         _state.update { it.copy(phase = Phase.IDLE) }
     }
@@ -207,6 +278,7 @@ class RoomScanner(
         loop?.cancel()
         stopLoop()
         markers.clear()
+        countdownDisplay.dispose()
         scope.cancel()
     }
 
@@ -261,8 +333,11 @@ class RoomScanner(
             val view = RenderViewpoint.left(session).state.value
             val data = FloatArray(st.width * st.height)
             buf.duplicate().apply { rewind() }.get(data)
+            val conf = (st.smoothConfidenceMap ?: st.rawConfidenceMap)?.let { c ->
+                ByteArray(st.width * st.height).also { c.duplicate().apply { rewind() }.get(it) }
+            }
             val f = view.fieldOfView
-            DepthSnapshot(st.width, st.height, data, view.pose, f.angleLeft, f.angleRight, f.angleUp, f.angleDown)
+            DepthSnapshot(st.width, st.height, data, view.pose, f.angleLeft, f.angleRight, f.angleUp, f.angleDown, conf)
         }.onFailure { log("深度を取れません: $it") }.getOrNull()
     }
 
@@ -303,7 +378,10 @@ class RoomScanner(
         mapLock.withLock {
             _state.update { it.copy(keyframes = it.keyframes + 1, analyzing = it.analyzing + 1, map = it.map.copy(keyframes = it.map.keyframes + kf)) }
         }
-        log("${id + 1} 枚目を撮影（${frame.exposure}${if (depth != null) "、深度あり" else ""}）")
+        val confText = depth?.confidence?.let { c ->
+            "、信頼度 " + DepthConfidence.summary(depth.width, depth.height, java.nio.ByteBuffer.wrap(c))
+        } ?: ""
+        log("${id + 1} 枚目を撮影（${frame.exposure}${if (depth != null) "、深度あり" else ""}$confText）")
         queue.send(Shot(kf, head, jpeg, cameraModel, depth))
     }
 
@@ -399,6 +477,12 @@ class RoomScanner(
         private const val POLL_MS = 100L
         private const val MAX_LOG_LINES = 30
         private const val PERSIST_TIMEOUT_MS = 5_000L
+        /** provisional: 撮影までのカウントダウン（ミリ秒） */
+        private const val COUNTDOWN_MS = 3_000L
+
+        /** provisional: カウントダウン中にこれ以上向きが変わったらやめる（度） */
+        private const val COUNTDOWN_MAX_DRIFT_DEG = 8f
+
         /** 深度の画像を更新する間隔。発熱を抑えるため控えめに */
         private const val PREVIEW_INTERVAL_MS = 1_000L
     }
