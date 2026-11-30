@@ -1,5 +1,7 @@
 package com.simeis512.arkatazuke.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -45,6 +47,7 @@ import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.width
+import com.simeis512.arkatazuke.device.CameraCapture
 import com.simeis512.arkatazuke.device.CameraProbe
 import com.simeis512.arkatazuke.gemini.ClutterAnalysis
 import com.simeis512.arkatazuke.gemini.GeminiClient
@@ -82,6 +85,26 @@ private fun MainScreen(modifier: Modifier = Modifier) {
     var result by remember { mutableStateOf<ClutterAnalysis?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var cameraInfo by remember { mutableStateOf<String?>(null) }
+    var captureInfo by remember { mutableStateOf<String?>(null) }
+
+    fun captureWithCamera2() {
+        captureInfo = "撮影中…"
+        scope.launch {
+            captureInfo = runCatching { CameraCapture.captureOne(context) }
+                .fold(
+                    onSuccess = {
+                        image = ImageUtil.scaleDown(it.bitmap)
+                        result = null
+                        error = null
+                        it.report
+                    },
+                    onFailure = { "失敗: ${it.javaClass.simpleName}: ${it.message}" },
+                )
+        }
+    }
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) captureWithCamera2() else captureInfo = "カメラの権限がありません"
+    }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -181,6 +204,14 @@ private fun MainScreen(modifier: Modifier = Modifier) {
             Text("カメラ一覧を調べる")
         }
         cameraInfo?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        OutlinedButton(onClick = {
+            if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                captureWithCamera2()
+            } else {
+                requestCamera.launch(Manifest.permission.CAMERA)
+            }
+        }) { Text("アプリから直接撮る（Camera2）") }
+        captureInfo?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
