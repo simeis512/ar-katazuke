@@ -80,6 +80,17 @@ class ItemMarkers(
 
     val anchorCount: Int get() = anchors.size
 
+    /** すべてのアンカーが追跡できている（読み直したアンカーの位置が決まった） */
+    val anchorsTracking: Boolean
+        get() = anchors.all { it.anchor.state.value.trackingState == androidx.xr.arcore.TrackingState.TRACKING }
+
+    /** 調査用: アンカーごとの追跡状態と位置 */
+    fun describeAnchors(): String = anchors.joinToString(" / ") { a ->
+        val st = a.anchor.state.value
+        val p = st.pose.translation
+        "${st.trackingState} (%.2f, %.2f, %.2f)".format(p.x, p.y, p.z)
+    }
+
     /**
      * 物の位置にラベルを出す（すでにあれば出し直す）。近くのアンカーを使い、なければ作る。
      * ラベルは viewer（撮ったときの頭の位置）の方を向く。rotation を渡せばその向きのままにする
@@ -142,7 +153,7 @@ class ItemMarkers(
     }
 
     fun remove(id: String) {
-        markers.remove(id)?.panel?.parent = null
+        markers.remove(id)?.panel?.let { runCatching { it.parent = null } }
     }
 
     /** ラベルの見た目を変える。note は今の物に添える一言（行き先など） */
@@ -159,11 +170,13 @@ class ItemMarkers(
 
     fun clear() {
         looks.clear()
-        markers.values.forEach { it.panel.parent = null }
+        // 終了時はセッション側で先に破棄されていることがあるので、失敗しても続ける
+        markers.values.forEach { runCatching { it.panel.parent = null } }
         markers.clear()
         anchors.forEach {
-            it.space.parent = null
-            it.anchor.detach()
+            // AnchorSpace は parent を変えられない（UnsupportedOperationException）ので、隠してアンカーを外すだけにする
+            runCatching { it.space.setEnabled(false) }
+            runCatching { it.anchor.detach() }
         }
         anchors.clear()
     }

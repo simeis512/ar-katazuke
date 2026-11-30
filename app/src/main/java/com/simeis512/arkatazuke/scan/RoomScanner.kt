@@ -275,6 +275,33 @@ class RoomScanner(
         val restored = map.items.count { markers.restore(it) }
         _state.value = State(map = map, keyframes = map.keyframes.size, saved = true)
         log("前回のマップ: ${map.items.size} 件のうち $restored 件をアンカーから復元しました")
+        log("アンカー（読み込み直後）: ${markers.describeAnchors()}")
+        scope.launch { syncPositionsToAnchors() }
+    }
+
+    /**
+     * 保存した座標は前回の ARCore の空間のもので、開き直すと原点が変わる。
+     * アンカーが今の空間で見つかったら、物の座標をラベルの今の位置に置き直す。
+     * そうしないと、奥行きを直すときなどに古い座標と新しい座標が混ざり、ラベルが大きく飛ぶ
+     * （2026-12-01 の実機で、前回のマップを開いてから動かすと 2.4m 飛んだ）。
+     */
+    private suspend fun syncPositionsToAnchors() {
+        val ok = withTimeoutOrNull(ANCHOR_WAIT_MS) {
+            while (!markers.anchorsTracking) delay(200)
+            true
+        } ?: false
+        log("アンカー（${if (ok) "追跡できた" else "追跡待ちのまま"}）: ${markers.describeAnchors()}")
+        mapLock.withLock {
+            val map = _state.value.map
+            var maxShift = 0f
+            val items = map.items.map { item ->
+                val now = markers.worldPosition(item.id) ?: return@map item
+                maxShift = maxOf(maxShift, Vector3.distance(now, item.position))
+                item.copy(position = now)
+            }
+            _state.update { it.copy(map = map.copy(items = items)) }
+            log("物の座標を今の空間に合わせました（保存した座標との差 最大 %.2f m）".format(maxShift))
+        }
     }
 
     fun close() {
@@ -467,7 +494,7 @@ class RoomScanner(
         val item = map.items.firstOrNull { it.id == id } ?: return
         // ラベルの面に垂直な向き（撮影時に物が見えた方向）に動かす
         val pose = markers.worldPose(id) ?: return
-        moveItem(id, item.position + (pose.rotation * Vector3.Forward) * deltaM)
+        moveItem(id, pose.translation + (pose.rotation * Vector3.Forward) * deltaM)
     }
 
     /** 物を position へ動かし（手で直した扱い）、ラベルを出し直す。スキャン後のマップならすぐ保存する */
@@ -513,6 +540,9 @@ class RoomScanner(
         private const val POLL_MS = 100L
         private const val MAX_LOG_LINES = 30
         private const val PERSIST_TIMEOUT_MS = 5_000L
+
+        /** 読み直したアンカーが追跡できるまで待つ時間 */
+        private const val ANCHOR_WAIT_MS = 10_000L
         /** provisional: 撮影までのカウントダウン（ミリ秒） */
         private const val COUNTDOWN_MS = 3_000L
 
