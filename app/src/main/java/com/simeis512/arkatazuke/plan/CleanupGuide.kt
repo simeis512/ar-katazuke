@@ -76,6 +76,21 @@ class CleanupGuide(
     private val lines = mutableListOf<RayLine>()
     private var loop: Job? = null
 
+    /** ガイド中のラベルへの操作。今の物のラベルをタップしたら「できた」 */
+    private val labelTaps = object : ItemMarkers.Listener {
+        override fun onHover(id: String, entered: Boolean) {}
+        override fun onTap(id: String) = tapped(id)
+        override fun onDragStart(id: String, ray: androidx.xr.runtime.math.Ray) {}
+        override fun onDragUpdate(id: String, ray: androidx.xr.runtime.math.Ray) {}
+        override fun onDragEnd(id: String, ray: androidx.xr.runtime.math.Ray) = tapped(id)
+    }
+
+    private fun tapped(id: String) {
+        val s = _state.value
+        val task = s.current?.let { s.plan?.tasks?.getOrNull(it) } ?: return
+        if (id in task.itemIds) complete()
+    }
+
     init {
         doneButton.onClick = { complete() }
         _state.value = State(plan = planStore.load())
@@ -119,6 +134,8 @@ class CleanupGuide(
         val current = index ?: plan.nextIndex
         _state.update { it.copy(guiding = true, current = current, error = null, message = null) }
         applyLooks()
+        // ガイド中はラベルを直さない（ゴーストを出さない）。今の物のラベルのタップで「できた」にする
+        scanner.setLabelEditing(false, labelTaps)
         if (loop == null) loop = scope.launch { guideLoop() }
         if (current == null) finish()
     }
@@ -128,6 +145,7 @@ class CleanupGuide(
         loop = null
         hideOverlays()
         markers.resetLooks()
+        scanner.setLabelEditing(true)
         _state.update { it.copy(guiding = false) }
     }
 

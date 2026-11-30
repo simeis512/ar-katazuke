@@ -36,7 +36,9 @@ class LabelAdjuster(
     private var candidate: Pair<String, Vector3>? = null
 
     /** ドラッグ中の物。axis は奥行きの軸（start を通る）、startRay はつかんだときのポインター */
-    private class Drag(val id: String, val start: Vector3, val axis: Vector3, val startRay: Ray, var current: Vector3)
+    private class Drag(val id: String, val start: Vector3, val axis: Vector3, val startRay: Ray, var current: Vector3) {
+        val tracker = DragTracker(start, axis, startRay)
+    }
 
     private var drag: Drag? = null
 
@@ -87,7 +89,7 @@ class LabelAdjuster(
     override fun onDragUpdate(id: String, ray: Ray) {
         val d = drag?.takeIf { it.id == id } ?: return
         val r = toPerception(ray)
-        val t = dragOffset(d.start, d.axis, d.startRay, r)
+        val t = d.tracker.update(r)
         val minT = (head()?.let { h -> (h - d.start) dot d.axis } ?: -10f) + MIN_FROM_HEAD_M
         d.current = d.start + d.axis * maxOf(t, minT)
         markers.placeLabelAt(id, d.current)
@@ -108,6 +110,14 @@ class LabelAdjuster(
             return
         }
         move(id, d.current)
+    }
+
+    /** ゴーストと線を消し、ドラッグをやめる（片付けのガイド中など、ラベルを直さないとき） */
+    fun cancel() {
+        drag?.let { markers.placeLabelAt(it.id, it.start) }
+        drag = null
+        clearGhost()
+        line.hide()
     }
 
     fun dispose() {
@@ -156,12 +166,6 @@ class LabelAdjuster(
         /** provisional: ポインターを離してからゴーストを消すまで（ミリ秒） */
         const val GHOST_LINGER_MS = 2_500L
 
-        /** provisional: ポインターが軸とこの角度より平行に近いときは、手を前後に動かした分で奥行きを変える（度） */
-        const val PARALLEL_LIMIT_DEG = 15f
-
-        /** provisional: 手を前後に動かした距離の何倍、奥行きを動かすか */
-        const val PUSH_GAIN = 3f
-
         /** これより向きも位置も変わらなければドラッグではなくタップ */
         const val TAP_MAX_TURN_DEG = 1.5f
         const val TAP_MAX_MOVE_M = 0.03f
@@ -174,20 +178,6 @@ class LabelAdjuster(
 
         /** 奥行きの軸: ラベルの面に垂直で、撮った人から遠ざかる向き（ラベルの -Z） */
         fun axisOf(labelPose: Pose): Vector3 = (labelPose.rotation * Vector3.Forward).toNormalized()
-
-        /**
-         * 軸の上でのドラッグ量（start からの距離、奥が +）。
-         * ポインターが軸と十分に交差する向きなら、ポインターの光線に一番近い軸上の点に合わせる（手に追従）。
-         * 軸とほぼ平行（撮った位置から見ている）なら、手を前後に動かした分だけ動かす。
-         */
-        fun dragOffset(start: Vector3, axis: Vector3, startRay: Ray, ray: Ray): Float {
-            val angle = Vector3.angleBetween(ray.direction, axis)
-            return if (angle > PARALLEL_LIMIT_DEG && angle < 180f - PARALLEL_LIMIT_DEG) {
-                closestOnAxis(start, axis, ray)
-            } else {
-                ((ray.origin - startRay.origin) dot axis) * PUSH_GAIN
-            }
-        }
 
         /** 軸（origin + axis * t）のうち、光線に一番近い点の t */
         fun closestOnAxis(origin: Vector3, axis: Vector3, ray: Ray): Float {

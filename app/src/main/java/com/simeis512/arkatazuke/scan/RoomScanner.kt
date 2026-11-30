@@ -304,6 +304,19 @@ class RoomScanner(
         }
     }
 
+    /**
+     * ラベルを手で直せるか（ポインターでゴースト、ドラッグで奥行き）。片付けのガイド中は切る。
+     * listener はガイドが代わりにラベルのタップを受け取るために渡す。
+     */
+    internal fun setLabelEditing(on: Boolean, listener: ItemMarkers.Listener? = null) {
+        if (on) {
+            markers.listener = adjuster
+        } else {
+            adjuster.cancel()
+            markers.listener = listener
+        }
+    }
+
     fun close() {
         loop?.cancel()
         stopLoop()

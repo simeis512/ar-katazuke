@@ -260,18 +260,48 @@ class ScanLogicTest {
         assertEquals(null, LabelAdjuster.findSurface(Vector3(0f, 0f, -1.2f), axis, null))
     }
 
+    /** 何回か更新して落ち着いた値（1回の更新で動く量に上限があるため） */
+    private fun settle(tracker: DragTracker, ray: Ray): Float {
+        repeat(100) { tracker.update(ray) }
+        return tracker.offset
+    }
+
     @Test
     fun drag_followsThePointerAlongTheAxis() {
         val start = Vector3(0f, 0f, -2f)
         val axis = Vector3(0f, 0f, -1f)
-        // 横（x=1）から軸上の z=-2.5 を指す → 0.5m 奥
-        val ray = Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -2.5f))
-        val t = LabelAdjuster.dragOffset(start, axis, ray, ray)
-        assertEquals(0.5f, t, 1e-3f)
-        // 軸とほぼ平行なら、手を 0.1m 前へ出した分の PUSH_GAIN 倍
-        val s0 = Ray(Vector3(0f, 0f, 0f), axis)
-        val s1 = Ray(Vector3(0f, 0f, -0.1f), axis)
-        assertEquals(0.1f * LabelAdjuster.PUSH_GAIN, LabelAdjuster.dragOffset(start, axis, s0, s1), 1e-4f)
+        // 横（x=1）からラベルをつかみ、軸上の z=-2.5 を指す → 0.5m 奥
+        val grab = Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -2f))
+        val tracker = DragTracker(start, axis, grab)
+        assertTrue(tracker.follow)
+        assertEquals("つかんだだけでは動かない", 0f, tracker.update(grab), 1e-4f)
+        assertEquals(0.5f, settle(tracker, Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -2.5f))), 1e-3f)
+    }
+
+    @Test
+    fun drag_doesNotJumpWhenThePointerTurnsParallel() {
+        val start = Vector3(0f, 0f, -2f)
+        val axis = Vector3(0f, 0f, -1f)
+        val tracker = DragTracker(start, axis, Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -2f)))
+        settle(tracker, Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -2.3f)))
+        val before = tracker.offset
+        // 軸とほぼ平行な光線（交点が遠くへ飛ぶ向き）では止まる
+        assertEquals(before, tracker.update(Ray(Vector3(1f, 0f, 0f), Vector3(-0.1f, 0f, -1f))), 1e-4f)
+        // 1回の更新ではわずかしか動かない
+        val far = Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -0.2f))
+        assertEquals(DragTracker.MAX_STEP_M, kotlin.math.abs(tracker.update(far) - before), 1e-4f)
+        // 動ける範囲で止まる
+        assertTrue(settle(tracker, Ray(Vector3(1f, 0f, 0f), Vector3(-1f, 0f, -20f))) <= DragTracker.MAX_AWAY_M + 1e-4f)
+    }
+
+    @Test
+    fun drag_pushesWhenGrabbedAlongTheAxis() {
+        val start = Vector3(0f, 0f, -2f)
+        val axis = Vector3(0f, 0f, -1f)
+        val tracker = DragTracker(start, axis, Ray(Vector3(0f, 0f, 0f), axis))
+        assertFalse(tracker.follow)
+        // 手を 0.1m 前へ出した分の PUSH_GAIN 倍
+        assertEquals(0.1f * DragTracker.PUSH_GAIN, settle(tracker, Ray(Vector3(0f, 0f, -0.1f), axis)), 1e-4f)
     }
 
     @Test
