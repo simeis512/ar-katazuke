@@ -15,6 +15,17 @@ android {
         versionName = "0.1.0"
     }
 
+    // CI とローカルで同じ署名にして、上書きインストールで設定（APIキー）が消えないようにする。
+    // 開発用の鍵なので秘密ではない。
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -44,4 +55,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.concurrent.futures)
     debugImplementation(libs.androidx.compose.ui.tooling)
+
+    testImplementation(libs.junit)
 }

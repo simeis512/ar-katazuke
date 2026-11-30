@@ -12,3 +12,6 @@
 ## 技術方針
 - Kotlin + Jetpack XR SDK（コードがすべてテキストで、AI による開発と相性が良い）
 - Gemini は REST API を直接呼び、構造化 JSON で結果を受け取る
+
+## 進み具合
+- ステップ2: 詳細は [step2-room-scan.md](step2-room-scan.md)
