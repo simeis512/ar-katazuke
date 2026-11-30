@@ -246,6 +246,18 @@ class ScanLogicTest {
     }
 
     @Test
+    fun ghost_appearsOnlyWhenDepthDisagrees() {
+        val w = wall(2f)
+        // ラベルが 1.2m 先（手前すぎる）→ 2m 先の壁にゴースト
+        val ghost = LabelAdjuster.findSurface(Vector3.Zero, Vector3(0f, 0f, -1.2f), w)
+        assertEquals(-2f, ghost!!.z, 0.03f)
+        // ラベルがほぼ壁の位置 → ゴーストなし
+        assertEquals(null, LabelAdjuster.findSurface(Vector3.Zero, Vector3(0f, 0f, -1.95f), w))
+        // 深度がなければゴーストなし
+        assertEquals(null, LabelAdjuster.findSurface(Vector3.Zero, Vector3(0f, 0f, -1.2f), null))
+    }
+
+    @Test
     fun keyframePolicy_reportsStillness() {
         val policy = KeyframePolicy(maxStillSpeedDegPerSec = 12f)
         policy.update(0, Vector3.Forward)

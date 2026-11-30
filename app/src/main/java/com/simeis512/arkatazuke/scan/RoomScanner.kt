@@ -95,7 +95,8 @@ class RoomScanner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val store = RoomMapStore(context)
     private val markers = ItemMarkers(session) { log(it) }
-    private val countdownDisplay = CountdownDisplay(session)
+    private val countdownDisplay = FloatingText.countdown(session)
+    private val adjuster = LabelAdjuster(session, markers, ::snapshotDepth) { id, position -> moveItem(id, position) }
 
     /** カウントダウンを始めた時刻と、そのときの頭の向き（カウントダウン中でなければ null） */
     private var countdownStart: Pair<Long, Vector3>? = null
@@ -176,7 +177,7 @@ class RoomScanner(
             val confident = confidence == null || confidence >= DepthConfidence.READY_FRACTION
             if (ready && confident && policy.count < policy.maxKeyframes) {
                 countdownStart = now to forward
-                countdownDisplay.show(head, secondsText(COUNTDOWN_MS))
+                countdownDisplay.showInFront(head, secondsText(COUNTDOWN_MS))
                 _state.update { it.copy(countdown = seconds(COUNTDOWN_MS)) }
             }
             return
@@ -279,6 +280,7 @@ class RoomScanner(
         stopLoop()
         markers.clear()
         countdownDisplay.dispose()
+        adjuster.dispose()
         scope.cancel()
     }
 
@@ -456,17 +458,23 @@ class RoomScanner(
      * ラベルを出し直し、すぐ保存する。
      */
     fun nudgeDepth(id: String, deltaM: Float) {
+        val map = _state.value.map
+        val item = map.items.firstOrNull { it.id == id } ?: return
+        val viewer = map.keyframes.firstOrNull { it.id == item.keyframeId }?.headPosition ?: return
+        moveItem(id, DepthAdjust.move(item.position, viewer, deltaM))
+    }
+
+    /** 物を position へ動かし（手で直した扱い）、ラベルを出し直す。スキャン後のマップならすぐ保存する */
+    fun moveItem(id: String, position: Vector3) {
         scope.launch {
             mapLock.withLock {
                 val map = _state.value.map
                 val item = map.items.firstOrNull { it.id == id } ?: return@withLock
-                val viewer = map.keyframes.firstOrNull { it.id == item.keyframeId }?.headPosition ?: return@withLock
-                val moved = item.copy(
-                    position = DepthAdjust.move(item.position, viewer, deltaM),
-                    placement = Placement.MANUAL,
-                )
-                markers.show(moved, viewer)
+                val moved = item.copy(position = position, placement = Placement.MANUAL)
+                val head = ArDevice.getInstance(session).state.value.devicePose.translation
+                markers.show(moved, head)
                 _state.update { s -> s.copy(map = map.copy(items = map.items.map { if (it.id == id) moved else it })) }
+                log("「${item.name}」を手で動かしました（%.2f m）".format(Vector3.distance(item.position, position)))
             }
             if (_state.value.phase == Phase.IDLE) save()
         }

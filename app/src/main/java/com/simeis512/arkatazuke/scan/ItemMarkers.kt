@@ -5,6 +5,7 @@ import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.widget.TextView
 import androidx.xr.arcore.Anchor
 import androidx.xr.arcore.AnchorCreateSuccess
@@ -12,8 +13,12 @@ import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Ray
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AnchorSpace
+import androidx.xr.scenecore.Entity
+import androidx.xr.scenecore.EntityMoveListener
+import androidx.xr.scenecore.MovableComponent
 import androidx.xr.scenecore.PanelEntity
 import java.util.UUID
 
@@ -24,7 +29,24 @@ import java.util.UUID
  * AnchorCreateResourcesExhausted）。そこで物ごとではなく、近くの物どうしで1つのアンカーを共有し、
  * ラベルはアンカーからの相対位置に置く。
  */
-class ItemMarkers(private val session: Session, private val onError: (String) -> Unit = { Log.w(TAG, it) }) {
+class ItemMarkers(
+    private val session: Session,
+    private val onError: (String) -> Unit = { Log.w(TAG, it) },
+) {
+    /** ラベルへの操作を受け取る */
+    interface Listener {
+        /** ポインターがラベルに乗った（entered = true）／離れた */
+        fun onHover(id: String, entered: Boolean)
+
+        /** ラベルがタップされた */
+        fun onTap(id: String)
+
+        /** ラベルがドラッグで動かされた。position は物の新しい位置（ARCore の空間） */
+        fun onDragged(id: String, position: Vector3)
+    }
+
+    var listener: Listener? = null
+
     /** 共有するアンカー1つ。永続化したら uuid が入る */
     private class SharedAnchor(val anchor: Anchor, val space: AnchorSpace, var uuid: UUID? = null)
 
@@ -76,6 +98,13 @@ class ItemMarkers(private val session: Session, private val onError: (String) ->
         }.toMap()
     }
 
+    /** ラベルが今指している物の位置（ARCore の空間）。ラベルがなければ null */
+    fun worldPosition(id: String): Vector3? {
+        val m = markers[id] ?: return null
+        val local = m.panel.getPose()
+        return (m.anchor.anchor.state.value.pose compose Pose(local.translation - LABEL_LIFT, local.rotation)).translation
+    }
+
     fun remove(id: String) {
         markers.remove(id)?.panel?.dispose()
     }
@@ -118,12 +147,36 @@ class ItemMarkers(private val session: Session, private val onError: (String) ->
                 parent = shared.space,
             )
             markers[item.id] = Marker(shared, panel)
+            enableInteraction(item.id, panel)
         }.onFailure { onError("「${item.name}」のラベルを出せません: $it") }
+    }
+
+    /** ドラッグで動かせるようにし、離したら新しい位置を知らせる */
+    private fun enableInteraction(id: String, panel: PanelEntity) {
+        val movable = MovableComponent.createCustomMovable(session, scaleInZ = false, executor = null, object : EntityMoveListener {
+            override fun onMoveUpdate(entity: Entity, currentInputRay: Ray, currentPose: Pose, currentScale: Float) {
+                entity.setPose(currentPose)
+            }
+
+            override fun onMoveEnd(entity: Entity, finalInputRay: Ray, finalPose: Pose, finalScale: Float, updatedParent: Entity?) {
+                entity.setPose(finalPose)
+                worldPosition(id)?.let { listener?.onDragged(id, it) }
+            }
+        })
+        if (!panel.addComponent(movable)) onError("ラベルをドラッグできるようにできません")
     }
 
     private fun labelView(item: MappedItem): TextView {
         val context = session.context
         return TextView(context).apply {
+            setOnHoverListener { _, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_HOVER_ENTER -> listener?.onHover(item.id, true)
+                    MotionEvent.ACTION_HOVER_EXIT -> listener?.onHover(item.id, false)
+                }
+                false
+            }
+            setOnClickListener { listener?.onTap(item.id) }
             text = "${item.priority}. ${item.name}" + if (item.placement == Placement.ESTIMATED) "（位置は推定）" else ""
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
